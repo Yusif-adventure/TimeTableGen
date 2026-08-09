@@ -3,6 +3,7 @@ import multer from 'multer';
 import { parseTimetableText } from '../services/timetableParser';
 import { parseTimetableExcel } from '../services/excelParser';
 import { generateTimetablePdf } from '../services/pdfGenerator';
+import { incrementExportCount } from '../services/metricsService';
 import { TimetableEntry, TimetableUploadResponse } from '../types/timetable';
 
 const router = express.Router();
@@ -68,8 +69,10 @@ router.post('/export', async (req, res) => {
   });
 
   const pdfBuffer = await generateTimetablePdf(sortedEntries);
+  await incrementExportCount();
+
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', 'attachment; filename="personal-timetable.pdf"');
+  res.setHeader('Content-Disposition', 'attachment; filename="my-exams-timetable.pdf"');
   res.send(pdfBuffer);
 });
 
