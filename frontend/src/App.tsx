@@ -73,13 +73,10 @@ function App() {
     formData.append("timetable", file);
 
     try {
-      const response = await fetch(
-        `${apiBaseUrl}/api/timetable/upload`,
-        {
-          method: "POST",
-          body: formData,
-        },
-      );
+      const response = await fetch(`${apiBaseUrl}/api/timetable/upload`, {
+        method: "POST",
+        body: formData,
+      });
 
       if (!response.ok) {
         const data = await response.json();
@@ -130,14 +127,11 @@ function App() {
         return dateA.getTime() - dateB.getTime();
       });
 
-      const response = await fetch(
-        `${apiBaseUrl}/api/timetable/export`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ selectedEntries: sortedEntries }),
-        },
-      );
+      const response = await fetch(`${apiBaseUrl}/api/timetable/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ selectedEntries: sortedEntries }),
+      });
 
       if (!response.ok) {
         const data = await response.json();
@@ -281,8 +275,8 @@ function App() {
                               {entry.courseCode} — {entry.courseName}
                             </p>
                             <p className="mt-1 text-sm text-slate-600">
-                              {formatDisplayDate(entry.date)} · {entry.startTime}{" "}
-                              – {entry.endTime} · {entry.mode}
+                              {formatDisplayDate(entry.date)} ·{" "}
+                              {entry.startTime} – {entry.endTime} · {entry.mode}
                             </p>
                           </div>
                           <button

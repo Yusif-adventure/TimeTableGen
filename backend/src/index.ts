@@ -3,6 +3,7 @@ import path from 'path';
 import express from 'express';
 import cors from 'cors';
 import timetableRouter from './routes/timetable';
+import metricsRouter from './routes/metrics';
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
@@ -16,6 +17,7 @@ const frontendOrigin = isProduction
 app.use(cors({ origin: frontendOrigin }));
 app.use(express.json());
 app.use('/api/timetable', timetableRouter);
+app.use('/api/metrics', metricsRouter);
 
 if (isProduction) {
   const frontendDist = path.join(__dirname, '../../frontend/dist');
