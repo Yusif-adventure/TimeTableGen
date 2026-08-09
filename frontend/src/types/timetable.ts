@@ -4,8 +4,6 @@ export interface TimetableEntry {
   date: string;
   startTime: string;
   endTime: string;
-  courseClass?: string;
-  room?: string;
-  mode?: string;
+  mode: string;
   rawText?: string;
 }
