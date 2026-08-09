@@ -142,7 +142,7 @@ function App() {
       const blob = await response.blob();
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = "personal-timetable.pdf";
+      link.download = "my-exams-timetable.pdf";
       document.body.appendChild(link);
       link.click();
       link.remove();
