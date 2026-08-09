@@ -115,6 +115,17 @@ export function parseTimePair(value: string): { startTime: string; endTime: stri
   return null;
 }
 
+export function parseSession(value: string): { startTime: string; endTime: string } | null {
+  const normalized = normalizeWhitespace(value).toUpperCase();
+  if (/^M(?:ORN)?(?:\/AFT)?$/.test(normalized) || normalized === 'M') {
+    return { startTime: '09:00', endTime: '12:00' };
+  }
+  if (/^(A(?:FT)?|MORN\/AFT)$/.test(normalized) || normalized === 'A') {
+    return { startTime: '14:00', endTime: '17:00' };
+  }
+  return null;
+}
+
 export function buildEntry(fields: Partial<TimetableEntry>): TimetableEntry | null {
   if (!fields.courseCode || !fields.date || !fields.startTime || !fields.endTime) {
     return null;
@@ -126,7 +137,9 @@ export function buildEntry(fields: Partial<TimetableEntry>): TimetableEntry | nu
     date: fields.date,
     startTime: fields.startTime,
     endTime: fields.endTime,
-    mode: normalizeWhitespace(fields.mode ?? '') || 'TBA',
+    courseClass: normalizeWhitespace(fields.courseClass ?? '' ) || undefined,
+    mode: normalizeWhitespace(fields.mode ?? '') || undefined,
+    room: normalizeWhitespace(fields.room ?? '') || undefined,
   };
 }
 

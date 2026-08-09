@@ -6,6 +6,7 @@ import {
   dateRegex,
   normalizeWhitespace,
   parseDate,
+  parseSession,
   parseTimePair,
   guessColumnIndex,
   inferColumnIndexByContent,
@@ -27,20 +28,47 @@ function rowToStrings(row: any[]): string[] {
 
 function inferHeaders(headerRow: string[]): Record<string, number> {
   return {
-    courseCode: guessColumnIndex(headerRow, [/course\s*code|unit code|subject\s*code|code/]) ?? -1,
+    courseCode: guessColumnIndex(headerRow, [/course\s*code|unit code|subject\s*code|code|crs\s*no/]) ?? -1,
     courseName: guessColumnIndex(headerRow, [/course\s*title|course\s*name|unit\s*name|subject\s*name|title|description/]) ?? -1,
     date: guessColumnIndex(headerRow, [/exam\s*date|date|day/]) ?? -1,
     time: guessColumnIndex(headerRow, [/exam\s*time|time|start.*end|duration/]) ?? -1,
-    mode: guessColumnIndex(headerRow, [/exam\s*mode|mode|delivery|format|type|method/]) ?? -1,
+    session: guessColumnIndex(headerRow, [/exam\s*mode|mode|delivery|format|type|method|session|morn\/?aft|morn|aft/]) ?? -1,
+    courseClass: guessColumnIndex(headerRow, [/class|section|grp|group|tutorial|seminar/]) ?? -1,
+    room: guessColumnIndex(headerRow, [/room|venue|location/]) ?? -1,
   };
+}
+
+export function detectUniversityFromExcel(buffer: Buffer): string | null {
+  const workbook = XLSX.read(buffer, { type: 'buffer', cellText: false, cellDates: true });
+  const text = workbook.SheetNames
+    .map((sheetName) => {
+      const sheet = workbook.Sheets[sheetName];
+      if (!sheet) return '';
+      return XLSX.utils.sheet_to_csv(sheet);
+    })
+    .join('\n')
+    .toUpperCase();
+
+  if (
+    text.includes('UNIVERSITY OF MINES AND TECHNOLOGY') ||
+    text.includes('CRS NO') ||
+    text.includes('COURSE NAME') ||
+    /\bMORN\b/.test(text) ||
+    /\bAFT\b/.test(text)
+  ) {
+    return 'University of Mines and Technology';
+  }
+
+  return null;
 }
 
 function isHeaderRow(row: string[]): boolean {
   const normalized = row.map((cell) => cell.toLowerCase());
   const hasTime = normalized.some((cell) => /\btime\b|\bstart\b/.test(cell));
-  const hasCourseCode = normalized.some((cell) => /course\s*code|unit code|subject\s*code|\bcode\b/.test(cell));
+  const hasSession = normalized.some((cell) => /session|morn\/?aft|morn|aft/.test(cell));
+  const hasCourseCode = normalized.some((cell) => /course\s*code|unit code|subject\s*code|\bcode\b|crs\s*no/.test(cell));
   const hasCourseTitle = normalized.some((cell) => /course\s*title|course\s*name|unit\s*name|title|description/.test(cell));
-  return hasTime && hasCourseCode && hasCourseTitle;
+  return (hasTime || hasSession) && hasCourseCode && hasCourseTitle;
 }
 
 function findHeaderRowIndex(rows: string[][]): number {
@@ -88,6 +116,9 @@ export function parseTimetableExcel(buffer: Buffer): TimetableEntry[] {
 
     const maybeDateCol = columnMap.date < 0 ? inferColumnIndexByContent(dataRows, (value) => dateRegex.test(value)) : columnMap.date;
     const maybeTimeCol = columnMap.time < 0 ? inferColumnIndexByContent(dataRows, (value) => isTimeRange(value)) : columnMap.time;
+    const maybeSessionCol = columnMap.session < 0 ? inferColumnIndexByContent(dataRows, (value) => /^(M|A|MORN|AFT|M\/A|MORN\/AFT)$/i.test(value)) : columnMap.session;
+    const roomCol = columnMap.room;
+    const classCol = columnMap.courseClass;
     const sheetDate = findDateFromRows(stringRows);
     let lastTimeText = '';
     let lastDateText = sheetDate || '';
@@ -96,14 +127,17 @@ export function parseTimetableExcel(buffer: Buffer): TimetableEntry[] {
       const rowDate = parseDate(row.join(' ')) || '';
       const courseCode = row[columnMap.courseCode] || row[1] || row[0] || '';
       const courseName = row[columnMap.courseName] || row[2] || row[1] || '';
+      const roomValue = roomCol >= 0 ? row[roomCol] : '';
+      const classValue = classCol >= 0 ? row[classCol] : '';
+      const sessionValue = maybeSessionCol != null && maybeSessionCol >= 0 ? row[maybeSessionCol] : '';
       const rawDate = (maybeDateCol != null && maybeDateCol >= 0 ? row[maybeDateCol] : '') || rowDate || '';
-      const rawTime = (maybeTimeCol != null && maybeTimeCol >= 0 ? row[maybeTimeCol] : '') || row[0] || '';
+      const rawTime = (maybeTimeCol != null && maybeTimeCol >= 0 ? row[maybeTimeCol] : '') || '';
       const dateText = rawDate || lastDateText;
       const timeText = rawTime || lastTimeText;
-      const mode = row[columnMap.mode] || firstNonEmptyValue(row, modeCols) || '';
+      const mode = row[columnMap.mode] || sessionValue || firstNonEmptyValue(row, modeCols) || '';
 
       const parsedDate = parseDate(dateText);
-      const parsedTime = parseTimePair(timeText);
+      const parsedTime = parseTimePair(timeText) || (sessionValue ? parseSession(sessionValue) : null);
 
       if (!parsedDate || !parsedTime || !courseCode) {
         if (parsedDate) {
@@ -122,7 +156,7 @@ export function parseTimetableExcel(buffer: Buffer): TimetableEntry[] {
       }
 
       lastDateText = dateText;
-      lastTimeText = timeText;
+      lastTimeText = timeText || lastTimeText;
 
       const entry = buildEntry({
         courseCode,
@@ -130,7 +164,9 @@ export function parseTimetableExcel(buffer: Buffer): TimetableEntry[] {
         date: parsedDate,
         startTime: parsedTime.startTime,
         endTime: parsedTime.endTime,
+        courseClass: classValue,
         mode,
+        room: roomValue,
       });
 
       if (entry) {

@@ -1,8 +1,9 @@
 import express from 'express';
 import multer from 'multer';
 import { parseTimetableText } from '../services/timetableParser';
-import { parseTimetableExcel } from '../services/excelParser';
+import { parseTimetableExcel, detectUniversityFromExcel } from '../services/excelParser';
 import { generateTimetablePdf } from '../services/pdfGenerator';
+import { detectUniversityFromText, parseUmtTimetableText } from '../services/universityParser';
 import { incrementExportCount } from '../services/metricsService';
 import { TimetableEntry, TimetableUploadResponse } from '../types/timetable';
 
@@ -26,11 +27,30 @@ router.post('/upload', upload.single('timetable'), async (req, res, next) => {
 
     let entries: TimetableEntry[] = [];
 
+    let university: string | null = null;
+
     if (isPdf) {
       const pdfParse = await import('pdf-parse');
       const data = await pdfParse.default(file.buffer);
-      entries = parseTimetableText(data.text);
+      university = detectUniversityFromText(data.text);
+
+      if (university === 'University of Mines and Technology') {
+        entries = parseUmtTimetableText(data.text);
+      }
+
+      if (entries.length === 0) {
+        entries = parseTimetableText(data.text);
+      }
+
+      if (entries.length === 0) {
+        const umtEntries = parseUmtTimetableText(data.text);
+        if (umtEntries.length > 0) {
+          entries = umtEntries;
+          university = university || 'University of Mines and Technology';
+        }
+      }
     } else {
+      university = detectUniversityFromExcel(file.buffer);
       entries = parseTimetableExcel(file.buffer);
     }
 
@@ -39,7 +59,7 @@ router.post('/upload', upload.single('timetable'), async (req, res, next) => {
       warnings.push('No timetable entries could be extracted from this file. Check the file contents and column layout.');
     }
 
-    const response: TimetableUploadResponse = { entries, warnings };
+    const response: TimetableUploadResponse = { entries, warnings, university };
     res.json(response);
   } catch (error) {
     next(error);
@@ -57,7 +77,7 @@ router.post('/generate', (req, res) => {
 });
 
 router.post('/export', async (req, res) => {
-  const { selectedEntries } = req.body as { selectedEntries: TimetableEntry[] };
+  const { selectedEntries, university } = req.body as { selectedEntries: TimetableEntry[]; university?: string | null };
   if (!Array.isArray(selectedEntries) || selectedEntries.length === 0) {
     return res.status(400).json({ error: 'Selected timetable entries are required.' });
   }
@@ -68,7 +88,7 @@ router.post('/export', async (req, res) => {
     return dateA.getTime() - dateB.getTime();
   });
 
-  const pdfBuffer = await generateTimetablePdf(sortedEntries);
+  const pdfBuffer = await generateTimetablePdf(sortedEntries, university);
   await incrementExportCount();
 
   res.setHeader('Content-Type', 'application/pdf');

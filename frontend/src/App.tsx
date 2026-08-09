@@ -19,6 +19,9 @@ function App() {
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [detectedUniversity, setDetectedUniversity] = useState<string | null>(
+    null,
+  );
   const [isProcessing, setIsProcessing] = useState(false);
 
   const searchActive = search.trim().length > 0;
@@ -87,6 +90,7 @@ function App() {
       const data = await response.json();
       setEntries(data.entries);
       setWarnings(data.warnings || []);
+      setDetectedUniversity(data.university || null);
       setSelectedCodes([]);
     } catch (err) {
       setError("Upload failed. Try again.");
@@ -130,7 +134,10 @@ function App() {
       const response = await fetch(`${apiBaseUrl}/api/timetable/export`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ selectedEntries: sortedEntries }),
+        body: JSON.stringify({
+          selectedEntries: sortedEntries,
+          university: detectedUniversity,
+        }),
       });
 
       if (!response.ok) {
@@ -246,9 +253,16 @@ function App() {
                   placeholder="Search courses..."
                   className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm outline-none transition focus:border-slate-400"
                 />
-                <div className="rounded-2xl bg-slate-100 px-4 py-3 text-sm text-slate-600">
-                  Selected: {selectedCodes.length} course
-                  {selectedCodes.length === 1 ? "" : "s"}
+                <div className="flex flex-col gap-2 rounded-2xl bg-slate-100 px-4 py-3 text-sm text-slate-600 sm:flex-row sm:items-center">
+                  <span>
+                    Selected: {selectedCodes.length} course
+                    {selectedCodes.length === 1 ? "" : "s"}
+                  </span>
+                  {detectedUniversity ? (
+                    <span className="rounded-2xl bg-white px-3 py-1 text-xs font-semibold text-slate-700 shadow-sm">
+                      Detected: {detectedUniversity}
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
@@ -261,6 +275,9 @@ function App() {
                   ) : (
                     filteredEntries.map((entry) => {
                       const selected = selectedCodes.includes(entry.courseCode);
+                      const isUmt =
+                        detectedUniversity ===
+                        "University of Mines and Technology";
                       return (
                         <div
                           key={`${entry.courseCode}-${entry.date}-${entry.startTime}`}
@@ -276,8 +293,18 @@ function App() {
                             </p>
                             <p className="mt-1 text-sm text-slate-600">
                               {formatDisplayDate(entry.date)} ·{" "}
-                              {entry.startTime} – {entry.endTime} · {entry.mode}
+                              {entry.startTime} – {entry.endTime}
                             </p>
+                            {isUmt ? (
+                              <p className="mt-1 text-sm text-slate-600">
+                                Class: {entry.courseClass || "TBA"} · Room:{" "}
+                                {entry.room || "TBA"}
+                              </p>
+                            ) : (
+                              <p className="mt-1 text-sm text-slate-600">
+                                Mode: {entry.mode || "TBA"}
+                              </p>
+                            )}
                           </div>
                           <button
                             type="button"
@@ -348,9 +375,21 @@ function App() {
                         <p className="mt-1 text-sm text-slate-600">
                           {entry.startTime} – {entry.endTime}
                         </p>
-                        <p className="mt-1 text-sm text-slate-600">
-                          Mode: {entry.mode}
-                        </p>
+                        {detectedUniversity ===
+                        "University of Mines and Technology" ? (
+                          <>
+                            <p className="mt-1 text-sm text-slate-600">
+                              Class: {entry.courseClass || "TBA"}
+                            </p>
+                            <p className="mt-1 text-sm text-slate-600">
+                              Room: {entry.room || "TBA"}
+                            </p>
+                          </>
+                        ) : (
+                          <p className="mt-1 text-sm text-slate-600">
+                            Mode: {entry.mode || "TBA"}
+                          </p>
+                        )}
                         <button
                           type="button"
                           onClick={() => removeCourse(entry.courseCode)}
