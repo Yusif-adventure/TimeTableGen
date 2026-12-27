@@ -116,7 +116,7 @@ export function parseTimePair(value: string): { startTime: string; endTime: stri
 }
 
 export function buildEntry(fields: Partial<TimetableEntry>): TimetableEntry | null {
-  if (!fields.courseCode || !fields.date || !fields.startTime || !fields.endTime) {
+  if (!fields.courseCode || !fields.date || !fields.startTime) {
     return null;
   }
 
@@ -125,7 +125,7 @@ export function buildEntry(fields: Partial<TimetableEntry>): TimetableEntry | nu
     courseName: normalizeWhitespace(fields.courseName ?? ''),
     date: fields.date,
     startTime: fields.startTime,
-    endTime: fields.endTime,
+    ...(fields.endTime ? { endTime: fields.endTime } : {}),
     mode: normalizeWhitespace(fields.mode ?? '') || 'TBA',
   };
 }

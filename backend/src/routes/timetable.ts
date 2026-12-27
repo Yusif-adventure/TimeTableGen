@@ -56,24 +56,34 @@ router.post('/generate', (req, res) => {
   res.json({ selected });
 });
 
-router.post('/export', async (req, res) => {
-  const { selectedEntries } = req.body as { selectedEntries: TimetableEntry[] };
-  if (!Array.isArray(selectedEntries) || selectedEntries.length === 0) {
-    return res.status(400).json({ error: 'Selected timetable entries are required.' });
+router.post('/export', async (req, res, next) => {
+  try {
+    const { selectedEntries } = req.body as { selectedEntries: TimetableEntry[] };
+    if (!Array.isArray(selectedEntries) || selectedEntries.length === 0) {
+      return res.status(400).json({ error: 'Selected timetable entries are required.' });
+    }
+
+    const sortedEntries = selectedEntries.slice().sort((a, b) => {
+      const dateA = new Date(`${a.date}T${a.startTime}`);
+      const dateB = new Date(`${b.date}T${b.startTime}`);
+      return dateA.getTime() - dateB.getTime();
+    });
+
+    const pdfBuffer = await generateTimetablePdf(sortedEntries);
+
+    // Record download metrics without blocking or failing the PDF download
+    try {
+      await recordDownload();
+    } catch (metricsError) {
+      console.warn('Could not record download metric:', metricsError);
+    }
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="my-exams-timetable.pdf"');
+    res.send(pdfBuffer);
+  } catch (error) {
+    next(error);
   }
-
-  const sortedEntries = selectedEntries.slice().sort((a, b) => {
-    const dateA = new Date(`${a.date}T${a.startTime}`);
-    const dateB = new Date(`${b.date}T${b.startTime}`);
-    return dateA.getTime() - dateB.getTime();
-  });
-
-  const pdfBuffer = await generateTimetablePdf(sortedEntries);
-  await recordDownload();
-
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', 'attachment; filename="my-exams-timetable.pdf"');
-  res.send(pdfBuffer);
 });
 
 export default router;
