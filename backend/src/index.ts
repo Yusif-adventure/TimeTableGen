@@ -11,10 +11,14 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const app = express();
 const port = process.env.PORT ? Number(process.env.PORT) : 4000;
-const frontendOrigin = process.env.FRONTEND_ORIGIN ||
-  (process.env.NODE_ENV === 'production' ? undefined : 'http://localhost:5173');
-
-app.use(cors({ origin: frontendOrigin }));
+const frontendOrigin = process.env.FRONTEND_ORIGIN?.trim().replace(/\/+$/, '');
+app.use(cors<express.Request>((req, callback) => {
+  const defaultOrigin = req.hostname === 'time-table-gen-omega.vercel.app'
+    ? 'https://time-table-gen-m1kf.vercel.app'
+    : process.env.NODE_ENV === 'production' ? undefined : 'http://localhost:5173';
+  const allowed = frontendOrigin || defaultOrigin;
+  callback(null, { origin: allowed ? [allowed] : false });
+}));
 app.use(express.json({ limit: '2mb' }));
 app.use('/api/timetable', timetableRouter);
 app.use('/api/metrics', metricsRouter);

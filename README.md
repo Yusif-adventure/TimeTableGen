@@ -1,5 +1,7 @@
 # TimetableGen
 
+[Open TimetableGen](https://time-table-gen-m1kf.vercel.app/) · [API health](https://time-table-gen-omega.vercel.app/api/health)
+
 Upload an exam timetable, search by course code or title, and download a personal PDF in chronological order. The React interface uses an Express API. Both workspaces use TypeScript.
 
 ## Run locally

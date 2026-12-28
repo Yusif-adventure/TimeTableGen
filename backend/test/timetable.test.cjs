@@ -7,6 +7,8 @@ const readPdf = require('pdf-parse');
 
 process.env.SUPABASE_URL = '';
 process.env.SUPABASE_SERVICE_ROLE_KEY = '';
+process.env.FRONTEND_ORIGIN = '';
+process.env.NODE_ENV = 'production';
 const app = require('../dist/index').default;
 const { parseTimetableText } = require('../dist/services/timetableParser');
 const { parseTimetableExcel } = require('../dist/services/excelParser');
@@ -49,6 +51,40 @@ test('default startup serves the built frontend, API health and JSON API errors'
   assert.equal((await (await fetch(origin + '/api/health')).json()).status, 'ok');
   assert.equal((await fetch(origin + '/api/unknown')).status, 404);
   assert.equal((await fetch(origin + '/api/metrics')).status, 503);
+});
+
+test('production allows the deployed UI to upload and preflight PDF exports', async () => {
+  const http = require('node:http');
+  const frontend = 'https://time-table-gen-m1kf.vercel.app';
+  function request(method, path, source) {
+    return new Promise((resolve, reject) => {
+      const req = http.request(origin + '/api/timetable/' + path, {
+        method,
+        headers: {
+          Host: 'time-table-gen-omega.vercel.app',
+          Origin: source,
+          ...(method === 'OPTIONS' ? {
+            'Access-Control-Request-Method': 'POST',
+            'Access-Control-Request-Headers': 'content-type',
+          } : {}),
+        },
+      }, res => {
+        res.resume();
+        resolve(res);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  }
+  const preflight = await request('OPTIONS', 'export', frontend);
+  assert.equal(preflight.statusCode, 204);
+  assert.equal(preflight.headers['access-control-allow-origin'], frontend);
+  assert.match(preflight.headers['access-control-allow-methods'], /POST/);
+  assert.match(preflight.headers['access-control-allow-headers'], /content-type/i);
+  const upload = await request('POST', 'upload', frontend);
+  assert.equal(upload.headers['access-control-allow-origin'], frontend);
+  const other = await request('OPTIONS', 'export', 'https://unrelated.example');
+  assert.equal(other.headers['access-control-allow-origin'], undefined);
 });
 
 test('date and clock validation rejects impossible values and handles noon', () => {
