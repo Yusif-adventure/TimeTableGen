@@ -1,6 +1,6 @@
 # TimetableGen
 
-[Open TimetableGen](https://time-table-gen-m1kf.vercel.app/) · [API health](https://time-table-gen-omega.vercel.app/api/health)
+[Open TimetableGen](https://time-table-gen-omega.vercel.app/) · [API health](https://time-table-gen-omega.vercel.app/api/health)
 
 Upload an exam timetable, search by course code or title, and download a personal PDF in chronological order. The React interface uses an Express API. Both workspaces use TypeScript.
 
@@ -24,7 +24,7 @@ npm start
 
 `npm test` builds both workspaces and runs the Node integration tests on a temporary loopback port. For a deployment that runs tests separately, use `npm run build` as the build command and `npm start` as the start command. Install development dependencies for the build. The server uses `PORT` (default 4000) and `HOST` (default 0.0.0.0). Set `HOST=127.0.0.1` for local access only.
 
-The server serves `frontend/dist` at `/` after a full build. A backend-only deployment returns API status at `/`. Use `GET /api/health` to check either deployment.
+The server serves `frontend/dist` at `/` after a full build. On the production domain listed on GitHub, `backend/vercel.json` serves the homepage, assets and favicon from the [frontend deployment](https://time-table-gen-m1kf.vercel.app/). Express handles `/api` on the same domain. Use `GET /api/health` for status checks.
 
 For separate frontend and backend projects, set `VITE_API_BASE_URL` to the HTTPS backend origin before building the frontend. Set `FRONTEND_ORIGIN` on the backend to the frontend origin. Omit trailing slashes and `/api`. Never put a service key in the frontend environment.
 

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "time-table-gen-omega.vercel.app" }],
+      "destination": "https://time-table-gen-m1kf.vercel.app/"
+    },
+    {
+      "source": "/assets/:path*",
+      "has": [{ "type": "host", "value": "time-table-gen-omega.vercel.app" }],
+      "destination": "https://time-table-gen-m1kf.vercel.app/assets/:path*"
+    },
+    {
+      "source": "/favicon.svg",
+      "has": [{ "type": "host", "value": "time-table-gen-omega.vercel.app" }],
+      "destination": "https://time-table-gen-m1kf.vercel.app/favicon.svg"
+    }
+  ]
+}

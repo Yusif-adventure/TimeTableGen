@@ -12,9 +12,11 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 const app = express();
 const port = process.env.PORT ? Number(process.env.PORT) : 4000;
 const frontendOrigin = process.env.FRONTEND_ORIGIN?.trim().replace(/\/+$/, '');
+const productionHost = 'time-table-gen-omega.vercel.app';
+const productionFrontend = 'https://time-table-gen-m1kf.vercel.app';
 app.use(cors<express.Request>((req, callback) => {
-  const defaultOrigin = req.hostname === 'time-table-gen-omega.vercel.app'
-    ? 'https://time-table-gen-m1kf.vercel.app'
+  const defaultOrigin = req.hostname === productionHost
+    ? productionFrontend
     : process.env.NODE_ENV === 'production' ? undefined : 'http://localhost:5173';
   const allowed = frontendOrigin || defaultOrigin;
   callback(null, { origin: allowed ? [allowed] : false });
@@ -38,7 +40,11 @@ if (fs.existsSync(path.join(frontendDist, 'index.html'))) {
     res.sendFile(path.join(frontendDist, 'index.html'));
   });
 } else {
-  app.get('/', health);
+  app.get('/', (req, res) => {
+    // Fallback when the production request reaches Express without the Vercel rewrite.
+    if (req.hostname === productionHost) return res.redirect(302, productionFrontend);
+    health(req, res);
+  });
 }
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
