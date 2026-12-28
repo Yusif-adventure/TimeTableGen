@@ -9,6 +9,8 @@ declare module 'pdfkit' {
   interface PDFDocumentOptions {
     size?: string | number[];
     margin?: number;
+    bufferPages?: boolean;
+    info?: Record<string, any>;
   }
 
   interface PageGeometry {
@@ -32,6 +34,10 @@ declare module 'pdfkit' {
     font(name: string, size?: number): this;
     text(text: string, options?: any): this;
     text(text: string, x: number, y: number, options?: any): this;
+    heightOfString(text: string, options?: any): number;
+    addPage(options?: PDFDocumentOptions): this;
+    bufferedPageRange(): { start: number; count: number };
+    switchToPage(index: number): this;
     moveDown(count?: number): this;
     fillColor(color: string): this;
     fill(): this;
