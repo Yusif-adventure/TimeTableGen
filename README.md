@@ -24,7 +24,7 @@ npm start
 
 `npm test` builds both workspaces and runs the Node integration tests on a temporary loopback port. For a deployment that runs tests separately, use `npm run build` as the build command and `npm start` as the start command. Install development dependencies for the build. The server uses `PORT` (default 4000) and `HOST` (default 0.0.0.0). Set `HOST=127.0.0.1` for local access only.
 
-The server serves `frontend/dist` at `/` after a full build. On the production domain listed on GitHub, `backend/vercel.json` serves the homepage, assets and favicon from the [frontend deployment](https://time-table-gen-m1kf.vercel.app/). Express handles `/api` on the same domain. Use `GET /api/health` for status checks.
+After a full local build, Express serves `frontend/dist` at `/`. In production, visitors use `https://time-table-gen-omega.vercel.app/` for both the app and its API. The frontend project redirects its old homepage to this address. Keep both Vercel projects deployed. The Omega project reads `/index.html` from the frontend and serves its assets through Vercel rewrites. Keep the frontend redirect limited to `/` so that `/index.html` remains directly accessible. Use `GET /api/health` for status checks.
 
 For separate frontend and backend projects, set `VITE_API_BASE_URL` to the HTTPS backend origin before building the frontend. Set `FRONTEND_ORIGIN` on the backend to the frontend origin. Omit trailing slashes and `/api`. Never put a service key in the frontend environment.
 

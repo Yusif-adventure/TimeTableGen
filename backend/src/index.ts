@@ -40,10 +40,25 @@ if (fs.existsSync(path.join(frontendDist, 'index.html'))) {
     res.sendFile(path.join(frontendDist, 'index.html'));
   });
 } else {
-  app.get('/', (req, res) => {
-    // Fallback when the production request reaches Express without the Vercel rewrite.
-    if (req.hostname === productionHost) return res.redirect(302, productionFrontend);
-    health(req, res);
+  app.get('/', async (req, res) => {
+    if (req.hostname !== productionHost) return health(req, res);
+
+    // Vercel can route / to Express before applying the static rewrites.
+    // Read the fixed HTML path directly because the frontend root redirects here.
+    try {
+      const page = await fetch(productionFrontend + '/index.html', {
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!page.ok || !page.headers.get('content-type')?.startsWith('text/html')) {
+        throw new Error(`Unexpected frontend response (${page.status})`);
+      }
+      const html = await page.text();
+      res.set('Cache-Control', 'no-cache').type('html').send(html);
+    } catch (error) {
+      console.error('Could not load the timetable homepage', error);
+      res.status(502).type('text').send('TimetableGen is temporarily unavailable. Please try again.');
+    }
   });
 }
 

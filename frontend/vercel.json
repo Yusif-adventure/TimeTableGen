@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "time-table-gen-m1kf.vercel.app" }],
+      "destination": "https://time-table-gen-omega.vercel.app/",
+      "permanent": false
+    }
+  ]
+}
