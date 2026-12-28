@@ -208,3 +208,23 @@ test('multipage export sorts exams and keeps footers on their pages', async () =
   assert.equal(pdf.numpages, 2);
   assert.match(pdf.text, /MATH 101.*Page 1 of 2.*MATH 120.*Page 2 of 2/s);
 });
+
+test('PDF imports single start times and wrapped modes without merging rows', async () => {
+  const selectedEntries = [
+    { ...exam, courseCode: 'TEST401', courseName: 'A LONG TITLE THAT WRAPS ACROSS TWO LINES', startTime: '15:30', endTime: undefined, mode: 'Onsite/Online using Sakai' },
+    { ...exam, courseCode: 'TEST402', startTime: '07:30', endTime: undefined, mode: 'Onsite/Physical with Answer Booklet' },
+  ];
+  const pdf = await post('export', { selectedEntries });
+  const response = await upload(Buffer.from(await pdf.arrayBuffer()), 'example.pdf');
+  const { entries } = await response.json();
+  assert.equal(entries.length, 2);
+  for (const [index, expected] of selectedEntries.reverse().entries()) {
+    assert.deepEqual(entries[index], { ...expected, endTime: expected.startTime, rawText: entries[index].rawText });
+  }
+});
+
+test('PDF preserves ranges split before the dash and rejects invalid single times', () => {
+  const entries = parseTimetableText('TEST101 Maths Jan 10, 2027 9:30 AM\n- 11:00 AM\nTEST102 Logic Jan 11, 2027 25:30');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].endTime, '11:00');
+});
