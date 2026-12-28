@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TimetableEntry } from "./types/timetable";
 import { examDate, examLabel, examTime, getEntryKey, Register, Sample } from "./Register";
 import { FileGuide } from "./FileGuide";
+import { ThemeToggle } from "./ThemeToggle";
 
 function TransferIcon({ download = false }) {
   return (
@@ -226,6 +227,7 @@ function App() {
               <button className="link" onClick={resetAll} disabled={isExporting}>Change file</button>
             </div>
           ) : <FileGuide />}
+          <ThemeToggle />
         </div>
       </header>
 
