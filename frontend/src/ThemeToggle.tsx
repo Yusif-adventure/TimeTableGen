@@ -7,7 +7,7 @@ function initialTheme() {
   } catch {
     // Storage may be disabled in private browsing.
   }
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return "light";
 }
 
 export function ThemeToggle() {
