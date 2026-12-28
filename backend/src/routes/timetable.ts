@@ -1,81 +1,89 @@
 import express from 'express';
 import multer from 'multer';
-import { parseTimetableText } from '../services/timetableParser';
+import pdfParse from 'pdf-parse';
+import { isValidDate } from '../services/parseHelpers';
+import { parseTimetableText, renderTimetablePage } from '../services/timetableParser';
 import { parseTimetableExcel } from '../services/excelParser';
 import { generateTimetablePdf } from '../services/pdfGenerator';
 import { recordDownload } from '../services/metricsService';
 import { TimetableEntry, TimetableUploadResponse } from '../types/timetable';
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024, files: 1, fields: 0 } });
 
-router.post('/upload', upload.single('timetable'), async (req, res, next) => {
+router.post('/upload', upload.single('timetable'), async (req, res) => {
+  const file = req.file;
+  if (!file?.size) {
+    return res.status(400).json({ error: 'A non-empty PDF or Excel file is required.' });
+  }
+
+  const name = file.originalname.toLowerCase();
+  const isPdf = name.endsWith('.pdf') || file.mimetype === 'application/pdf';
+  const isExcel = /\.xlsx?$/.test(name) || [
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-excel',
+  ].includes(file.mimetype);
+  if (!isPdf && !isExcel) {
+    return res.status(400).json({ error: 'Only PDF or Excel uploads are supported.' });
+  }
+
+  let entries: TimetableEntry[];
   try {
-    const file = req.file;
-    if (!file) {
-      return res.status(400).json({ error: 'A PDF or Excel file is required.' });
-    }
-
-    const filename = file.originalname.toLowerCase();
-    const isPdf = file.mimetype === 'application/pdf' || filename.endsWith('.pdf');
-    const isExcel = file.mimetype === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' || file.mimetype === 'application/vnd.ms-excel' || filename.endsWith('.xlsx') || filename.endsWith('.xls');
-
-    if (!isPdf && !isExcel) {
-      return res.status(400).json({ error: 'Only PDF or Excel uploads are supported.' });
-    }
-
-    let entries: TimetableEntry[] = [];
-
     if (isPdf) {
-      const pdfParse = await import('pdf-parse');
-      const data = await pdfParse.default(file.buffer);
+      // PDF.js expects Uint8Array slice semantics, while Buffer.slice returns a view.
+      const data = await pdfParse(new Uint8Array(file.buffer), { pagerender: renderTimetablePage });
       entries = parseTimetableText(data.text);
     } else {
       entries = parseTimetableExcel(file.buffer);
     }
-
-    const warnings: string[] = [];
-    if (entries.length === 0) {
-      warnings.push('No timetable entries could be extracted from this file. Check the file contents and column layout.');
-    }
-
-    const response: TimetableUploadResponse = { entries, warnings };
-    res.json(response);
-  } catch (error) {
-    next(error);
+  } catch {
+    return res.status(422).json({ error: 'Cannot read this timetable. Check that the file opens and is not password-protected.' });
   }
+
+  const warnings: string[] = [];
+  if (entries.length === 0) {
+    warnings.push('No exams found. Check the column layout or use a PDF with selectable text.');
+  }
+  const response: TimetableUploadResponse = { entries, warnings };
+  res.json(response);
 });
 
+const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+function isEntry(entry: TimetableEntry): boolean {
+  return typeof entry?.courseCode === 'string' && !!entry.courseCode.trim() &&
+    entry.courseCode.length <= 128 &&
+    typeof entry.courseName === 'string' && entry.courseName.length <= 512 &&
+    typeof entry.mode === 'string' && entry.mode.length <= 256 &&
+    typeof entry.date === 'string' && isValidDate(entry.date) &&
+    typeof entry.startTime === 'string' && clock.test(entry.startTime) &&
+    (entry.endTime === undefined || (typeof entry.endTime === 'string' && clock.test(entry.endTime)));
+}
+
 router.post('/generate', (req, res) => {
-  const { entries, selectedCodes } = req.body as { entries: TimetableEntry[]; selectedCodes: string[] };
-  if (!Array.isArray(entries) || !Array.isArray(selectedCodes)) {
+  const { entries, selectedCodes } = (req.body ?? {}) as { entries: TimetableEntry[]; selectedCodes: string[] };
+  if (!Array.isArray(entries) || !Array.isArray(selectedCodes) ||
+      !entries.every(isEntry) || !selectedCodes.every(code => typeof code === 'string')) {
     return res.status(400).json({ error: 'Entries and selectedCodes are required.' });
   }
 
-  const selected = entries.filter((entry) => selectedCodes.includes(entry.courseCode));
+  const codes = new Set(selectedCodes);
+  const selected = entries.filter(entry => codes.has(entry.courseCode));
   res.json({ selected });
 });
 
 router.post('/export', async (req, res, next) => {
   try {
-    const { selectedEntries } = req.body as { selectedEntries: TimetableEntry[] };
-    if (!Array.isArray(selectedEntries) || selectedEntries.length === 0) {
+    const { selectedEntries } = (req.body ?? {}) as { selectedEntries: TimetableEntry[] };
+    if (!Array.isArray(selectedEntries) || selectedEntries.length === 0 ||
+        !selectedEntries.every(isEntry)) {
       return res.status(400).json({ error: 'Selected timetable entries are required.' });
     }
 
-    const sortedEntries = selectedEntries.slice().sort((a, b) => {
-      const dateA = new Date(`${a.date}T${a.startTime}`);
-      const dateB = new Date(`${b.date}T${b.startTime}`);
-      return dateA.getTime() - dateB.getTime();
-    });
+    const pdfBuffer = await generateTimetablePdf(selectedEntries);
 
-    const pdfBuffer = await generateTimetablePdf(sortedEntries);
-
-    // Record download metrics without blocking or failing the PDF download
-    try {
-      await recordDownload();
-    } catch (metricsError) {
-      console.warn('Could not record download metric:', metricsError);
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      await recordDownload().catch(error => console.warn('Could not record download metric:', error));
     }
 
     res.setHeader('Content-Type', 'application/pdf');

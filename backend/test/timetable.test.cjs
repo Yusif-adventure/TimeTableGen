@@ -1,0 +1,174 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const XLSX = require('xlsx');
+const PDFDocument = require('pdfkit');
+const readPdf = require('pdf-parse');
+
+process.env.SUPABASE_URL = '';
+process.env.SUPABASE_SERVICE_ROLE_KEY = '';
+const app = require('../dist/index').default;
+const { parseTimetableText } = require('../dist/services/timetableParser');
+const { parseTimetableExcel } = require('../dist/services/excelParser');
+const { parseDate, parseTimePair } = require('../dist/services/parseHelpers');
+
+const exam = {
+  courseCode: 'MATH 101', courseName: 'Calculus', date: '2027-01-12',
+  startTime: '09:00', endTime: '11:00', mode: 'In Person',
+};
+
+let server, origin;
+before(async () => {
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  origin = 'http://127.0.0.1:' + server.address().port;
+});
+after(() => server?.close());
+
+function post(route, body) {
+  return fetch(origin + '/api/timetable/' + route, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+}
+
+function upload(buffer, filename) {
+  const body = new FormData();
+  body.append('timetable', new Blob([buffer]), filename);
+  return fetch(origin + '/api/timetable/upload', { method: 'POST', body });
+}
+
+function workbook(sheets, bookType = 'xlsx') {
+  const book = XLSX.utils.book_new();
+  for (const sheet of sheets) XLSX.utils.book_append_sheet(book, sheet);
+  return XLSX.write(book, { type: 'buffer', bookType });
+}
+
+test('default startup serves the built frontend, API health and JSON API errors', async () => {
+  const page = await fetch(origin);
+  assert.match(await page.text(), /id="root"/);
+  assert.equal((await (await fetch(origin + '/api/health')).json()).status, 'ok');
+  assert.equal((await fetch(origin + '/api/unknown')).status, 404);
+  assert.equal((await fetch(origin + '/api/metrics')).status, 503);
+});
+
+test('date and clock validation rejects impossible values and handles noon', () => {
+  assert.equal(parseDate('31/04/2027'), null);
+  assert.equal(parseDate('29/02/2028'), '2028-02-29');
+  assert.equal(parseTimePair('25:30 - 26:00'), null);
+  assert.equal(parseTimePair('08:72'), null);
+  assert.deepEqual(parseTimePair('11:00 - 1:00 PM'), { startTime: '11:00', endTime: '13:00' });
+  assert.deepEqual(parseTimePair('1:00 – 3:00 pm'), { startTime: '13:00', endTime: '15:00' });
+  assert.equal(parseTimePair('12:00 AM').startTime, '00:00');
+});
+
+test('PDF text handles wrapped rows and never borrows data from a later exam', () => {
+  const text = [
+    'PSYC 100 No schedule', 'MATH 101 Calculus', '12th JANUARY 2027', '9:00 AM - 11:00 AM In Person',
+    'CS 201 Programming 2027-01-13 1:00 PM - 3:00 PM Online',
+  ].join('\n');
+  for (let i = 0; i < 2; i++) {
+    const entries = parseTimetableText(text);
+    assert.equal(entries.length, 2);
+    assert.deepEqual(entries[0], { ...exam, rawText: 'MATH 101 Calculus' });
+    assert.equal(entries[1].courseName, 'Programming');
+    assert.equal(entries[1].startTime, '13:00');
+    assert.equal(entries[1].mode, 'Online');
+  }
+});
+
+test('PDF upload keeps adjacent text columns separate', async () => {
+  const doc = new PDFDocument();
+  const parts = [];
+  doc.on('data', part => parts.push(part));
+  const end = once(doc, 'end');
+  ['MATH 101', 'Calculus', '12/01/2027', '09:00 - 11:00', 'In Person'].forEach((value, i) => {
+    doc.text(value, 40 + 100 * i, 100);
+  });
+  doc.end();
+  await end;
+  const response = await upload(Buffer.concat(parts), 'exams.pdf');
+  assert.equal(response.status, 200);
+  const { entries } = await response.json();
+  assert.equal(entries.length, 1);
+  const { rawText, ...entry } = entries[0];
+  assert.deepEqual(entry, exam);
+});
+
+for (const format of ['xlsx', 'xls']) {
+  test(format + ' upload reads standard dates, split times and invalid rows', async () => {
+    const sheet = XLSX.utils.aoa_to_sheet([
+      ['Date', 'Course Code', 'Course Title', 'Start Time', 'End Time', 'Mode'],
+      [new Date(2027, 0, 12), 'MATH 101', 'Calculus', 9 / 24, 11 / 24, 'In Person'],
+      ['31/02/2027', 'CS 201', 'Programming', '10:00', '12:00', 'Online'],
+    ]);
+    const response = await upload(workbook([sheet], format), 'exams.' + format);
+    assert.deepEqual(await response.json(), { entries: [exam], warnings: [] });
+  });
+}
+
+test('merged UG rows retain titles and times across sheets after a cover page', () => {
+  const sheet = XLSX.utils.aoa_to_sheet([
+    [], [null, 'Time', 'Course Code', 'Course Title', 'MAIN/CHS', 'ACC', 'Mode of Exams'],
+    [null, 'Tuesday, 12 January 2027'],
+    [null, '09:00 - 11:00', 'MATH 101', 'Calculus', '', '', 'In Person'],
+    [null, null, 'MATH 102'],
+  ]);
+  sheet['!merges'] = ['D4:D5', 'G4:G5'].map(XLSX.utils.decode_range);
+  const next = XLSX.utils.aoa_to_sheet([['13:00 - 15:00', 'CS 201', 'Programming', '', '', 'Online']]);
+  const entries = parseTimetableExcel(workbook([XLSX.utils.aoa_to_sheet([['Cover']]), sheet, next]));
+  assert.equal(entries.length, 3);
+  assert.deepEqual(entries[0], exam);
+  assert.deepEqual(entries[1], { ...exam, courseCode: 'MATH 102' });
+  assert.equal(entries[2].date, exam.date);
+  assert.equal(entries[2].startTime, '13:00');
+});
+
+test('generate filters entries by code', async () => {
+  const entries = [exam, { ...exam, courseCode: 'CS 201' }];
+  const response = await post('generate', { entries, selectedCodes: ['MATH 101'] });
+  assert.deepEqual(await response.json(), { selected: [exam] });
+});
+
+test('invalid requests and oversized files are client errors', async () => {
+  assert.equal((await post('generate', { entries: [null], selectedCodes: [] })).status, 400);
+  for (const invalid of [null, { ...exam, date: '2027-02-29' }, { ...exam, startTime: '24:01' }]) {
+    assert.equal((await post('export', { selectedEntries: [invalid] })).status, 400);
+  }
+  assert.equal((await upload('bad type', 'exam.txt')).status, 400);
+  assert.equal((await upload(Buffer.alloc(12 * 1024 * 1024 + 1), 'exam.xls')).status, 413);
+});
+
+test('one exam exports on one page with a footer and can be re-uploaded', async () => {
+  const result = await post('export', { selectedEntries: [exam] });
+  assert.equal(result.headers.get('content-type'), 'application/pdf');
+  const buffer = Buffer.from(await result.arrayBuffer());
+  const pdf = await readPdf(new Uint8Array(buffer));
+  assert.equal(pdf.numpages, 1);
+  assert.match(pdf.text, /Page 1 of 1/);
+  const { entries } = await (await upload(buffer, 'export.pdf')).json();
+  assert.equal(entries.length, 1);
+  const { rawText, ...entry } = entries[0];
+  assert.deepEqual(entry, exam);
+});
+
+test('a PDF exported with an online exam imports repeatedly', async () => {
+  const online = { ...exam, mode: 'Online' };
+  const response = await post('export', { selectedEntries: [online] });
+  const buffer = await response.arrayBuffer();
+  for (let i = 0; i < 2; i++) {
+    const result = await upload(buffer, 'online.pdf');
+    assert.equal(result.status, 200);
+    const { entries } = await result.json();
+    assert.equal(entries[0].mode, 'Online');
+  }
+});
+
+test('multipage export sorts exams and keeps footers on their pages', async () => {
+  const selectedEntries = Array.from({ length: 20 }, (_, i) => ({
+    ...exam, date: '2027-01-' + String(20 - i).padStart(2, '0'), courseCode: 'MATH ' + (120 - i),
+  }));
+  const response = await post('export', { selectedEntries });
+  const pdf = await readPdf(new Uint8Array(await response.arrayBuffer()));
+  assert.equal(pdf.numpages, 2);
+  assert.match(pdf.text, /MATH 101.*Page 1 of 2.*MATH 120.*Page 2 of 2/s);
+});

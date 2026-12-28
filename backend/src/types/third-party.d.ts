@@ -1,5 +1,9 @@
+interface PdfTextPage {
+  getTextContent(): Promise<{ items: { str: string; transform: number[] }[] }>;
+}
+
 declare module 'pdf-parse' {
-  const pdfParse: (data: Buffer | Uint8Array | string) => Promise<{ text: string }>; 
+  const pdfParse: (data: Buffer | Uint8Array | string, options?: { pagerender: (page: PdfTextPage) => Promise<string> }) => Promise<{ text: string }>;
   export default pdfParse;
 }
 

@@ -1,18 +1,15 @@
-
 import * as XLSX from 'xlsx';
 import { TimetableEntry } from '../types/timetable';
 
 import {
   buildEntry,
   courseCodeRegex,
-  dateRegex,
   normalizeWhitespace,
   parseDate,
   parseTimePair,
   guessColumnIndex,
   inferColumnIndexByContent,
   isTimeRange,
-  findDateFromRows,
 } from './parseHelpers';
 
 // ======================================================
@@ -60,9 +57,15 @@ function rowToStrings(row: any[]): string[] {
 }
 
 function getSheetRows(sheet: XLSX.WorkSheet): string[][] {
+  if (!sheet['!ref']) return [];
+  const { s, e } = XLSX.utils.decode_range(sheet['!ref']);
+  if ((e.r - s.r + 1) * (e.c - s.c + 1) > 2_000_000) {
+    throw new Error('Worksheet is too large to process.');
+  }
   const rows: any[][] = XLSX.utils.sheet_to_json(sheet, {
     header: 1,
     raw: true,
+    blankrows: true,
     defval: '',
   });
 
@@ -72,15 +75,17 @@ function getSheetRows(sheet: XLSX.WorkSheet): string[][] {
   // cells (e.g. course titles or exam modes spanning 2 rows) aren't blank.
   const merges = sheet['!merges'] ?? [];
   for (const merge of merges) {
-    const topLeft = stringRows[merge.s.r]?.[merge.s.c];
+    const col = merge.s.c - s.c;
+    const firstRow = merge.s.r - s.r;
+    const topLeft = stringRows[firstRow]?.[col];
     if (!topLeft) continue;
 
-    for (let r = merge.s.r; r <= merge.e.r; r += 1) {
+    for (let r = firstRow + 1; r <= Math.min(e.r, merge.e.r) - s.r; r += 1) {
       if (!stringRows[r]) continue;
       // Only fill down vertically into the merge's start column (avoid
       // duplicating horizontal date/time headers across unrelated columns).
-      if (r > merge.s.r && !stringRows[r][merge.s.c]) {
-        stringRows[r][merge.s.c] = topLeft;
+      if (!stringRows[r][col]) {
+        stringRows[r][col] = topLeft;
       }
     }
   }
@@ -106,18 +111,15 @@ function inferHeaders(headerRow: string[]): Record<string, number> {
 
     date:
       guessColumnIndex(headerRow, [
-        /exam\s*date|date|day/,
-      ]) ?? -1,
+        /\bdate\b/,
+      ]) ?? guessColumnIndex(headerRow, [/^day$/]) ?? -1,
 
     time:
       guessColumnIndex(headerRow, [
-        /exam\s*time|time|start.*end|duration/,
+        /\bstart\b|^time$|^exam\s*time$|^time\s*range$/,
       ]) ?? -1,
 
-    mode:
-      guessColumnIndex(headerRow, [
-        /exam\s*mode|mode|delivery|format|type|method/,
-      ]) ?? -1,
+    end: guessColumnIndex(headerRow, [/^end\b|^finish\b/]) ?? -1,
   };
 }
 
@@ -132,11 +134,7 @@ function isHeaderRow(row: string[]): boolean {
     /course\s*code|unit code|subject\s*code|\bcode\b/.test(cell)
   );
 
-  const hasCourseTitle = normalized.some((cell) =>
-    /course\s*title|course\s*name|unit\s*name|title|description/.test(cell)
-  );
-
-  return hasTime && hasCourseCode && hasCourseTitle;
+  return hasTime && hasCourseCode;
 }
 
 function findHeaderRowIndex(rows: string[][]): number {
@@ -146,7 +144,7 @@ function findHeaderRowIndex(rows: string[][]): number {
     }
   }
 
-  return 0;
+  return -1;
 }
 
 function firstNonEmptyValue(
@@ -178,120 +176,52 @@ function findModeColumns(headerRow: string[]): number[] {
 // 3. OLD EXCEL FORMAT PARSER
 // ======================================================
 
-function parseStandardTimetableExcel(
-  buffer: Buffer
-): TimetableEntry[] {
-  const workbook = XLSX.read(buffer, {
-    type: 'buffer',
-    cellText: false,
-    cellDates: true,
-  });
-
+function parseStandardSheet(rows: string[][], headerIndex: number): TimetableEntry[] {
   const entries: TimetableEntry[] = [];
+  const header = rows[headerIndex] ?? [];
+  const columns = inferHeaders(header);
+  const modeCols = findModeColumns(header);
+  const data = rows.slice(headerIndex + 1);
+  const dateCol = columns.date >= 0 ? columns.date :
+    inferColumnIndexByContent(data, value => !!parseDate(value));
+  const timeCol = columns.time >= 0 ? columns.time :
+    inferColumnIndexByContent(data, isTimeRange);
+  const codeCol = columns.courseCode >= 0 ? columns.courseCode :
+    inferColumnIndexByContent(data, value => courseCodeRegex.test(value)) ?? 1;
 
-  workbook.SheetNames.forEach((sheetName) => {
-    const sheet = workbook.Sheets[sheetName];
+  let date: string | null = null;
+  let time: ReturnType<typeof parseTimePair> = null;
 
-    if (!sheet) return;
-
-    const stringRows = getSheetRows(sheet);
-
-    if (!stringRows.length) return;
-
-    const headerIndex = findHeaderRowIndex(stringRows);
-    const headerRow = stringRows[headerIndex];
-
-    const columnMap = inferHeaders(headerRow);
-    const modeCols = findModeColumns(headerRow);
-
-    const dataRows = stringRows
-      .slice(headerIndex + 1)
-      .filter((row) => row.some((cell) => cell.trim()));
-
-    const maybeDateCol =
-      columnMap.date < 0
-        ? inferColumnIndexByContent(
-            dataRows,
-            (value) => dateRegex.test(value)
-          )
-        : columnMap.date;
-
-    const maybeTimeCol =
-      columnMap.time < 0
-        ? inferColumnIndexByContent(
-            dataRows,
-            (value) => isTimeRange(value)
-          )
-        : columnMap.time;
-
-    const sheetDate = findDateFromRows(stringRows);
-
-    let lastTimeText = '';
-    let lastDateText = sheetDate || '';
-
-    for (const row of dataRows) {
-      const rowDate = parseDate(row.join(' ')) || '';
-
-      const courseCode =
-        row[columnMap.courseCode] ||
-        row[1] ||
-        row[0] ||
-        '';
-
-      const courseName =
-        row[columnMap.courseName] ||
-        row[2] ||
-        row[1] ||
-        '';
-
-      const rawDate =
-        (maybeDateCol != null && maybeDateCol >= 0
-          ? row[maybeDateCol]
-          : '') ||
-        rowDate ||
-        '';
-
-      const rawTime =
-        (maybeTimeCol != null && maybeTimeCol >= 0
-          ? row[maybeTimeCol]
-          : '') ||
-        row[0] ||
-        '';
-
-      const dateText = rawDate || lastDateText;
-      const timeText = rawTime || lastTimeText;
-
-      const mode =
-        row[columnMap.mode] ||
-        firstNonEmptyValue(row, modeCols) ||
-        '';
-
-      const parsedDate = parseDate(dateText);
-      const parsedTime = parseTimePair(timeText);
-
-      if (!parsedDate || !parsedTime || !courseCode) {
-        if (parsedDate) lastDateText = dateText;
-        if (parsedTime) lastTimeText = timeText;
-        continue;
-      }
-
-      lastDateText = dateText;
-      lastTimeText = timeText;
-
-      const entry = buildEntry({
-        courseCode,
-        courseName,
-        date: parsedDate,
-        startTime: parsedTime.startTime,
-        endTime: parsedTime.endTime,
-        mode,
-      });
-
-      if (entry) {
-        entries.push(entry);
-      }
+  // Some sheets print the date once above the column labels.
+  for (const row of rows.slice(0, headerIndex + 1)) {
+    for (const cell of row) date = parseDate(cell) ?? date;
+  }
+  for (const row of data) {
+    if (isHeaderRow(row)) continue;
+    const dateCell = dateCol != null ? row[dateCol] : row.find(cell => parseDate(cell));
+    if (dateCell) {
+      const nextDate = parseDate(dateCell);
+      if (nextDate !== date) time = null;
+      date = nextDate;
     }
-  });
+    const timeCell = row[timeCol ?? 0];
+    if (timeCell) time = parseTimePair(timeCell);
+    const code = row[codeCol];
+    if (!date || !time || !code || (headerIndex < 0 && !courseCodeRegex.test(code))) continue;
+
+    const end = row[columns.end];
+    const endTime = end ? parseTimePair(end)?.startTime : time.endTime;
+    if (!endTime) continue;
+    const entry = buildEntry({
+      courseCode: code,
+      courseName: row[headerIndex < 0 ? codeCol + 1 : columns.courseName],
+      date,
+      startTime: time.startTime,
+      endTime: endTime === time.startTime ? undefined : endTime,
+      mode: firstNonEmptyValue(row, modeCols),
+    });
+    if (entry) entries.push(entry);
+  }
 
   return entries;
 }
@@ -397,10 +327,6 @@ function findUGColumnMap(rows: string[][]): UGColumnMap | null {
   return null;
 }
 
-function hasNewUGHeaders(rows: string[][]): boolean {
-  return findUGColumnMap(rows) !== null;
-}
-
 function hasNewUGCourseData(rows: string[][]): boolean {
   return rows.some((row) => {
     const code = normalizeWhitespace(row[DEFAULT_UG_COLUMNS.courseCode] || '');
@@ -415,26 +341,14 @@ function hasNewUGCourseData(rows: string[][]): boolean {
   });
 }
 
-function isNewUGLayout(rows: string[][]): boolean {
-  return (
-    hasNewUGHeaders(rows) ||
-    hasNewUGCourseData(rows)
-  );
-}
-
-// ======================================================
-// 5. NEW UG FORMAT PARSER
-// ======================================================
-
-function parseNewUGTimetable(
-  buffer: Buffer
-): TimetableEntry[] {
+// Detect each sheet separately so a cover page or a standard sheet cannot
+// override UG column detection on later pages.
+export function parseTimetableExcel(buffer: Buffer): TimetableEntry[] {
   const workbook = XLSX.read(buffer, {
     type: 'buffer',
     cellText: false,
     cellDates: true,
   });
-
   const entries: TimetableEntry[] = [];
 
   // Preserve values and detected column positions across continuation sheets
@@ -442,7 +356,7 @@ function parseNewUGTimetable(
   let currentDate = '';
   let currentTime = '';
   let currentEndTime: string | undefined;
-  let lastColumnMap: UGColumnMap = DEFAULT_UG_COLUMNS;
+  let lastColumnMap: UGColumnMap | null = null;
 
   workbook.SheetNames.forEach((sheetName) => {
     const sheet = workbook.Sheets[sheetName];
@@ -450,11 +364,18 @@ function parseNewUGTimetable(
     if (!sheet) return;
 
     const rows = getSheetRows(sheet);
-    const detectedMap = findUGColumnMap(rows);
-    if (detectedMap) {
-      lastColumnMap = detectedMap;
+    const header = findHeaderRowIndex(rows);
+    const detectedMap = findUGColumnMap(rows) ??
+      (header < 0 && hasNewUGCourseData(rows) ? DEFAULT_UG_COLUMNS : null);
+    if (!detectedMap && (header >= 0 || !lastColumnMap)) {
+      entries.push(...parseStandardSheet(rows, header));
+      lastColumnMap = null;
+      currentDate = currentTime = '';
+      currentEndTime = undefined;
+      return;
     }
-    const COL = detectedMap ?? lastColumnMap;
+    const COL = detectedMap ?? lastColumnMap ?? DEFAULT_UG_COLUMNS;
+    lastColumnMap = COL;
 
     for (const row of rows) {
       // ------------------------------------------
@@ -539,57 +460,6 @@ function parseNewUGTimetable(
       }
     }
   });
-
-  return entries;
-}
-
-// ======================================================
-// 6. MAIN EXCEL PARSER
-// ======================================================
-
-export function parseTimetableExcel(
-  buffer: Buffer
-): TimetableEntry[] {
-
-  const workbook = XLSX.read(buffer, {
-    type: 'buffer',
-    cellText: false,
-    cellDates: true,
-  });
-
-  if (!workbook.SheetNames.length) {
-    return [];
-  }
-
-  const firstSheet = workbook.Sheets[
-    workbook.SheetNames[0]
-  ];
-
-  if (!firstSheet) {
-    return [];
-  }
-
-  const firstSheetRows = getSheetRows(firstSheet);
-
-  // IMPORTANT:
-  // Detect the new UG format BEFORE using the old parser.
-
-  if (isNewUGLayout(firstSheetRows)) {
-    console.log('Detected new University of Ghana timetable format.');
-
-    const entries = parseNewUGTimetable(buffer);
-
-    console.log(`New UG parser extracted ${entries.length} entries.`);
-
-    return entries;
-  }
-
-  // Otherwise, use the original parser.
-  console.log('Detected standard timetable format.');
-
-  const entries = parseStandardTimetableExcel(buffer);
-
-  console.log(`Standard parser extracted ${entries.length} entries.`);
 
   return entries;
 }

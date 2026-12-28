@@ -16,6 +16,7 @@
     "install-all": "npm install",
     "dev": "concurrently \"npm --workspace backend run dev\" \"npm --workspace frontend run dev\"",
     "build": "npm --workspace backend run build && npm --workspace frontend run build",
-    "start": "npm --workspace backend run start"
+    "start": "npm --workspace backend run start",
+    "test": "npm run build && node --test backend/test/*.test.cjs"
   }
 }

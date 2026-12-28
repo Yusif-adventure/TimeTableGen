@@ -212,7 +212,9 @@ export function generateTimetablePdf(
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i += 1) {
       doc.switchToPage(i);
-      const footerY = pageHeight - 32;
+      // PDFKit paginates text below the bottom margin, including footers with a width.
+      const footerY = pageHeight - doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
       doc
         .fillColor('#94a3b8')
         .font('Helvetica')

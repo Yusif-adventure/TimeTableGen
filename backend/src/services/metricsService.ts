@@ -39,7 +39,8 @@ export async function recordDownload(): Promise<void> {
 
   const { error } = await client
     .from('downloads')
-    .insert({ file_type: 'PDF' });
+    .insert({ file_type: 'PDF' })
+    .abortSignal(AbortSignal.timeout(1500));
 
   if (error) {
     throw new Error(`Failed to record download: ${error.message}`);

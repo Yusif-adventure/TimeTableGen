@@ -28,10 +28,12 @@ function formatTimeRange(startTime: string, endTime?: string) {
 }
 
 function getEntryKey(entry: TimetableEntry) {
-  return `${entry.courseCode}__${entry.date}__${entry.startTime}`;
+  return JSON.stringify([
+    entry.courseCode, entry.courseName, entry.date, entry.startTime, entry.endTime, entry.mode,
+  ]);
 }
 
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || "";
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
 
 function App() {
   const [entries, setEntries] = useState<TimetableEntry[]>([]);
@@ -110,9 +112,13 @@ function App() {
   }, [selectedEntries]);
 
   const handleFile = async (file: File) => {
+    if (isProcessing) return;
     setError("");
     setWarnings([]);
-    setIsProcessing(true);
+    if (file.size === 0 || file.size > 12 * 1024 * 1024) {
+      setError("Choose a non-empty file up to 12 MB.");
+      return;
+    }
 
     const isPdf =
       file.type === "application/pdf" ||
@@ -125,10 +131,10 @@ function App() {
       file.name.toLowerCase().endsWith(".xls");
     if (!isPdf && !isExcel) {
       setError("Please upload a PDF or Excel (.xlsx / .xls) file.");
-      setIsProcessing(false);
       return;
     }
 
+    setIsProcessing(true);
     const formData = new FormData();
     formData.append("timetable", file);
 
@@ -140,12 +146,16 @@ function App() {
 
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        setError(data.error || "Failed to process timetable.");
+        setError(response.status === 413
+          ? "This file exceeds the server upload limit. Try a smaller file."
+          : data.error || "Failed to process timetable.");
         return;
       }
 
       const data = await response.json();
-      setEntries(data.entries || []);
+      const unique = new Map<string, TimetableEntry>();
+      for (const entry of data.entries) unique.set(getEntryKey(entry), entry);
+      setEntries([...unique.values()]);
       setWarnings(data.warnings || []);
       setSelectedKeys([]);
       setUploadedFileName(file.name);
@@ -194,6 +204,10 @@ function App() {
         return;
       }
 
+      if (!response.headers.get("content-type")?.includes("application/pdf")) {
+        setError("The server did not return a PDF. Please try again.");
+        return;
+      }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -286,7 +300,7 @@ function App() {
                 const file = e.dataTransfer.files?.[0];
                 if (file) handleFile(file);
               }}
-              className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-14 text-center transition ${
+              className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-14 focus-within:ring-2 focus-within:ring-indigo-500 text-center transition ${
                 isDragging
                   ? "border-indigo-500 bg-indigo-50/70"
                   : "border-slate-300 bg-slate-50/60 hover:border-indigo-400 hover:bg-indigo-50/30"
@@ -295,9 +309,11 @@ function App() {
               <input
                 type="file"
                 accept=".pdf,.xls,.xlsx"
-                className="hidden"
+                disabled={isProcessing}
+                className="sr-only"
                 onChange={(event) => {
                   const file = event.target.files?.[0];
+                  event.target.value = "";
                   if (file) handleFile(file);
                 }}
               />
@@ -344,7 +360,7 @@ function App() {
                   : "Click to upload or drag & drop"}
               </p>
               <p className="mt-1 text-sm text-slate-500">
-                Processed locally in this session — nothing is stored.
+                Up to 12 MB. The server processes your file in memory and discards it.
               </p>
               <div className="mt-5 flex items-center gap-2">
                 {["XLSX", "XLS", "PDF"].map((ext) => (
@@ -363,7 +379,7 @@ function App() {
           <div className="space-y-6">
             {/* Loaded File Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm">
-              <div className="flex items-center gap-3 text-sm">
+              <div className="flex min-w-0 items-center gap-3 text-sm [overflow-wrap:anywhere]">
                 <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
                   <svg
                     className="h-4 w-4"
@@ -486,7 +502,7 @@ function App() {
                               key={getEntryKey(entry)}
                               className="group flex items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 transition hover:border-indigo-300 hover:bg-indigo-50/30"
                             >
-                              <div className="min-w-0">
+                              <div className="min-w-0 [overflow-wrap:anywhere]">
                                 <p className="text-sm font-semibold text-slate-900">
                                   <span className="text-indigo-700">
                                     {entry.courseCode}
@@ -605,7 +621,7 @@ function App() {
                       Your timetable is empty
                     </p>
                     <p className="mt-1 text-xs text-slate-500">
-                      Search and add courses on the left to build your schedule.
+                      Search and add courses to build your schedule.
                     </p>
                   </div>
                 ) : (
@@ -624,7 +640,7 @@ function App() {
                               key={getEntryKey(entry)}
                               className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 transition hover:border-slate-300 hover:bg-white sm:flex-row sm:items-center"
                             >
-                              <div className="flex min-w-0 items-start gap-3.5">
+                              <div className="flex min-w-0 flex-col items-start gap-3.5 sm:flex-row">
                                 <div className="shrink-0 rounded-xl bg-white px-3 py-2 text-center shadow-sm ring-1 ring-slate-200">
                                   <p className="text-xs font-bold text-indigo-700">
                                     {formatTimeRange(
@@ -633,7 +649,7 @@ function App() {
                                     )}
                                   </p>
                                 </div>
-                                <div className="min-w-0">
+                                <div className="min-w-0 [overflow-wrap:anywhere]">
                                   <p className="text-sm font-semibold text-slate-900">
                                     {entry.courseCode}
                                     {entry.courseName ? (

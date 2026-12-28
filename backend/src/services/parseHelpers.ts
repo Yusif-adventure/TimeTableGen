@@ -1,15 +1,26 @@
 import { TimetableEntry } from '../types/timetable';
 
-export const courseCodeRegex = /([A-Z]{2,5}\s?\d{3,4}[A-Z]?)/;
-export const dateRegex = /(\d{1,2}(?:st|nd|rd|th)?[\/\-]\d{1,2}(?:st|nd|rd|th)?[\/\-]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9},?\s+\d{4}|[A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})/;
-export const timeRegex = /(\d{1,2}:\d{2})\s*(AM|PM|am|pm)?\s*(?:-|–|to)\s*(\d{1,2}:\d{2})\s*(AM|PM|am|pm)?/;
-export const singleTimeRegex = /^(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm)?$/;
+export const courseCodeRegex = /\b[A-Z]{2,6}\s?\d{3,4}[A-Z]?\b/;
+export const dateRegex = /\b(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-](?:\d{4}|\d{2})|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9},?\s+\d{4}|[A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})\b/i;
+export const timeRegex = /\b(\d{1,2}:\d{2})\s*(AM|PM)?\s*(?:-|–|—|to)\s*(\d{1,2}:\d{2})(?:\s*(AM|PM))?\b/i;
+const singleTimeRegex = /^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i;
 
 export function normalizeWhitespace(text: string): string {
   return text?.toString().replace(/\s+/g, ' ').trim() ?? '';
 }
 
+export function isValidDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 export function parseDate(value: string | Date | number | null | undefined): string | null {
+  const parsed = normalizeDate(value);
+  return parsed && isValidDate(parsed) ? parsed : null;
+}
+
+function normalizeDate(value: string | Date | number | null | undefined): string | null {
   if (value == null || value === '') {
     return null;
   }
@@ -77,42 +88,31 @@ export function parseDate(value: string | Date | number | null | undefined): str
   return null;
 }
 
+function parseClock(time: string, meridiem?: string): string | null {
+  const [hour, minute = 0] = time.split(':').map(Number);
+  if (minute > 59 || hour > 23 || (meridiem && (hour < 1 || hour > 12))) return null;
+  const hours = meridiem ? hour % 12 + (meridiem.toLowerCase() === 'pm' ? 12 : 0) : hour;
+  return String(hours).padStart(2, '0') + ':' + String(minute).padStart(2, '0');
+}
+
 export function parseTimePair(value: string): { startTime: string; endTime: string } | null {
   const normalized = normalizeWhitespace(value);
-  const rangeMatch = normalized.match(timeRegex);
-  if (rangeMatch) {
-    const parseSingle = (time: string, meridiem?: string) => {
-      let [hours, minutes] = time.split(':').map((v) => Number(v));
-      if (meridiem) {
-        const key = meridiem.toLowerCase();
-        if (key === 'pm' && hours < 12) hours += 12;
-        if (key === 'am' && hours === 12) hours = 0;
-      }
-      return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
-    };
-
-    return {
-      startTime: parseSingle(rangeMatch[1], rangeMatch[2]),
-      endTime: parseSingle(rangeMatch[3], rangeMatch[4])
-    };
-  }
-
-  const singleMatch = normalized.match(singleTimeRegex);
-  if (singleMatch) {
-    const hour = Number(singleMatch[1]);
-    const minute = singleMatch[2] ? Number(singleMatch[2]) : 0;
-    const meridiem = singleMatch[3];
-    let hours = hour;
-    if (meridiem) {
-      const key = meridiem.toLowerCase();
-      if (key === 'pm' && hours < 12) hours += 12;
-      if (key === 'am' && hours === 12) hours = 0;
+  const range = normalized.match(timeRegex);
+  if (range) {
+    const endTime = parseClock(range[3], range[4]);
+    let startTime = parseClock(range[1], range[2]);
+    // A trailing PM commonly applies to both times, except across noon.
+    if (!range[2] && range[4] && endTime) {
+      const samePeriod = parseClock(range[1], range[4]);
+      if (samePeriod && samePeriod < endTime) startTime = samePeriod;
     }
-    const formatted = `${hours.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}`;
-    return { startTime: formatted, endTime: formatted };
+    return startTime && endTime ? { startTime, endTime } : null;
   }
 
-  return null;
+  const single = normalized.match(singleTimeRegex);
+  if (!single) return null;
+  const time = parseClock(single[1] + ':' + (single[2] || '00'), single[3]);
+  return time ? { startTime: time, endTime: time } : null;
 }
 
 export function buildEntry(fields: Partial<TimetableEntry>): TimetableEntry | null {
@@ -170,37 +170,4 @@ export function inferColumnIndexByContent(rows: string[][], validator: (value: s
 
 export function isTimeRange(text: string): boolean {
   return timeRegex.test(normalizeWhitespace(text));
-}
-
-export function findDateFromRows(rows: string[][]): string | null {
-  for (const row of rows) {
-    for (const cell of row) {
-      const parsed = parseDate(normalizeWhitespace(cell));
-      if (parsed) {
-        return parsed;
-      }
-    }
-  }
-  return null;
-}
-
-export function splitTimeRange(text: string): { startTime: string; endTime: string } | null {
-  const normalized = normalizeWhitespace(text);
-  const match = normalized.match(timeRegex);
-  if (!match) return null;
-
-  const parseSingle = (time: string, meridiem?: string) => {
-    let [hours, minutes] = time.split(':').map((v) => Number(v));
-    if (meridiem) {
-      const key = meridiem.toLowerCase();
-      if (key === 'pm' && hours < 12) hours += 12;
-      if (key === 'am' && hours === 12) hours = 0;
-    }
-    return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
-  };
-
-  return {
-    startTime: parseSingle(match[1], match[2]),
-    endTime: parseSingle(match[3], match[4]),
-  };
 }
