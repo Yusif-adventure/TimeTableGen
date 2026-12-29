@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { DialogIcon } from "./DialogIcon";
 
 export function FileGuide() {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -6,7 +7,8 @@ export function FileGuide() {
     <>
       <button className="link" onClick={() => dialog.current?.showModal()}>File guide</button>
       <dialog ref={dialog} aria-labelledby="guide-title">
-        <form method="dialog">
+        <form method="dialog" className="dialog-heading">
+          <DialogIcon kind="guide" />
           <h2 id="guide-title">File guide</h2>
           <button className="cross" aria-label="Close file guide" />
         </form>

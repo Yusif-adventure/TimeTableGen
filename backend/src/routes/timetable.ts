@@ -1,5 +1,6 @@
 import express from 'express';
 import multer from 'multer';
+import { reviewTimetable } from '../services/reviewTimetable';
 import { isValidDate } from '../services/parseHelpers';
 import { parseTimetablePdf } from '../services/timetableParser';
 import { parseTimetableExcel } from '../services/excelParser';
@@ -27,10 +28,11 @@ router.post('/upload', upload.single('timetable'), async (req, res) => {
   }
 
   const warnings: string[] = [];
+  const metadata = { provisional: /(?:^|[^a-z])provisional(?:[^a-z]|$)/i.test(name) };
   let entries: TimetableEntry[];
   try {
     if (isPdf) {
-      entries = await parseTimetablePdf(file.buffer, warnings);
+      entries = await parseTimetablePdf(file.buffer, warnings, metadata);
     } else {
       entries = parseTimetableExcel(file.buffer);
     }
@@ -41,7 +43,10 @@ router.post('/upload', upload.single('timetable'), async (req, res) => {
   if (entries.length === 0) {
     warnings.push('No exams found. Check the column layout or use a PDF with selectable text.');
   }
-  const response: TimetableUploadResponse = { entries, warnings };
+  const response: TimetableUploadResponse = {
+    entries: reviewTimetable(entries), warnings,
+    ...(metadata.provisional && { provisional: true }),
+  };
   res.json(response);
 });
 
@@ -71,23 +76,27 @@ router.post('/generate', (req, res) => {
 
 router.post('/export', async (req, res, next) => {
   try {
-    const { selectedEntries, studentName = '' } = req.body ?? {};
-    if (typeof studentName !== 'string' || studentName.length > 60 || /[\u0000-\u001f\u007f]/.test(studentName)) {
-      return res.status(400).json({ error: 'Use a single line of up to 60 characters for the name.' });
+    const { selectedEntries, timetableTitle, studentName = '' } = req.body ?? {};
+    // Older clients send a student name instead of a complete title.
+    const label = timetableTitle === undefined ? studentName : timetableTitle;
+    if (typeof label !== 'string' || label.length > 60 || /[\u0000-\u001f\u007f\u2028\u2029]/.test(label)) {
+      return res.status(400).json({ error: 'Use a single line of up to 60 characters for the timetable title.' });
     }
     if (!Array.isArray(selectedEntries) || selectedEntries.length === 0 ||
         !selectedEntries.every(isEntry)) {
       return res.status(400).json({ error: 'Selected timetable entries are required.' });
     }
 
-    const pdfBuffer = await generateTimetablePdf(selectedEntries, studentName.trim().normalize());
+    const text = label.trim().normalize();
+    const title = timetableTitle === undefined && text ? `${text}’s exam timetable` : text;
+    const pdfBuffer = await generateTimetablePdf(selectedEntries, title, req.body.provisional === true);
 
     if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
       await recordDownload().catch(error => console.warn('Could not record download metric:', error));
     }
 
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'attachment; filename="my-exams-timetable.pdf"');
+    const filename = title.replace(/[<>:"/\\|?*]/g, "-").replace(/(?:\.pdf)?[. ]*$/i, "") || "My exam timetable";
+    res.attachment(filename + '.pdf');
     res.send(pdfBuffer);
   } catch (error) {
     next(error);

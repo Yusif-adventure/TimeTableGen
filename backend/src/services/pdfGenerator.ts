@@ -12,9 +12,10 @@ function formatTime12h(time24: string): string {
 
 export function generateTimetablePdf(
   entries: TimetableEntry[],
-  studentName = '',
+  timetableTitle = '',
+  provisional = false,
 ): Promise<Buffer> {
-  const title = studentName ? `${studentName}’s exam timetable` : 'My exam timetable';
+  const title = timetableTitle || 'My exam timetable';
   const doc = new PDFDocument({
     size: 'A4',
     margin: 40,
@@ -84,6 +85,13 @@ export function generateTimetablePdf(
       .text(`${sorted.length} exam${sorted.length === 1 ? '' : 's'}`, marginX, summaryY,
         { width: tableWidth, align: 'right' });
     doc.y = summaryY + 32;
+    if (provisional) {
+      const top = doc.y;
+      doc.fillColor('#fff0ba').rect(marginX, top, tableWidth, 26).fill();
+      doc.fillColor('#1b1c19').font('Helvetica-Bold').fontSize(10)
+        .text('Provisional timetable. Confirm dates and times with your school.', marginX + 8, top + 8);
+      doc.y = top + 34;
+    }
     drawHeader();
 
     const measureRowHeight = (entry: TimetableEntry): number => {

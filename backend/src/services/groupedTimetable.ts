@@ -83,7 +83,7 @@ export function parseGroupedPage(items: PdfTextItem[], warnings: Set<string>): T
         courseName: course.title.join(' '), mode: course.mode.join(' '),
         date, startTime: time.startTime,
       });
-      if (entry) entries.push(entry);
+      if (entry) entries.push({ ...entry, printedWeekday: heading.text.match(dateHeading)![1] });
     }
   }
   return entries;

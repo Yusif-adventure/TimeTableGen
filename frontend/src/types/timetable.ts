@@ -6,4 +6,12 @@ export interface TimetableEntry {
   endTime?: string;
   mode: string;
   rawText?: string;
+  printedWeekday?: string;
+  review?: {
+    weekdayMismatch?: boolean;
+    inconsistentYear?: boolean;
+    unusualTime?: boolean;
+    suggestedDate?: string;
+    suggestedStart?: string;
+  };
 }

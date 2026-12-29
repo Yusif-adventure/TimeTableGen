@@ -5,13 +5,16 @@ import {
   buildEntry, courseCodeRegex, dateRegex, normalizeWhitespace, parseDate, parseTimePair, timeRegex,
 } from './parseHelpers';
 
-export async function parseTimetablePdf(buffer: Buffer, warnings: string[]): Promise<TimetableEntry[]> {
+export async function parseTimetablePdf(buffer: Buffer, warnings: string[], metadata?: { provisional?: boolean }): Promise<TimetableEntry[]> {
   const grouped: TimetableEntry[] = [];
   const notices = new Set<string>();
   // PDF.js expects Uint8Array slice semantics, while Buffer.slice returns a view.
   const data = await pdfParse(new Uint8Array(buffer), {
     pagerender: async page => {
       const { items } = await page.getTextContent();
+      if (metadata && /\bprovisional\b/i.test(items.slice(0, 10).map(item => item.str).join(' '))) {
+        metadata.provisional = true;
+      }
       const entries = parseGroupedPage(items, notices);
       if (entries === null) return renderTimetablePage(items);
       for (const entry of entries) grouped.push(entry);
@@ -82,9 +85,13 @@ export function parseTimetableText(rawText: string): TimetableEntry[] {
     const times = parseTimePair(timeMatch[0]);
     if (!date || !times) continue;
 
+    const weekday = isExport ? null : /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s*$/i
+      .exec(row.slice(0, dateMatch.index));
     const afterCode = row.slice(course.index! + course[0].length);
     const fields = afterCode.replace(dateRegex, '|').replace(timePattern, '|').split('|');
-    const courseName = fields.shift()?.trim();
+    const title = fields.shift()?.trim() ?? '';
+    const courseName = weekday && title.endsWith(weekday[0].trim())
+      ? title.slice(0, -weekday[0].trim().length).trim() : title;
     let mode = fields.join(' ').trim();
     if (isExport) {
       // The last column can wrap onto separate lines before the next code or footer.
@@ -100,7 +107,7 @@ export function parseTimetableText(rawText: string): TimetableEntry[] {
       }
     }
     const entry = buildEntry({ courseCode: course[0], courseName, date, ...times, mode });
-    if (entry) entries.push({ ...entry, rawText: lines[i] });
+    if (entry) entries.push({ ...entry, rawText: lines[i], ...(weekday && { printedWeekday: weekday[1] }) });
   }
   return entries;
 }

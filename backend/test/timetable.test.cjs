@@ -274,7 +274,11 @@ test('PDF upload associates merged exam sessions with every row by position', as
 
   const response = await upload(Buffer.concat(parts), 'grouped.pdf');
   assert.equal(response.status, 200);
-  const { entries, warnings } = await response.json();
+  const { entries, warnings, provisional } = await response.json();
+  assert.equal(provisional, true);
+  assert.equal(entries[0].review, undefined);
+  assert.equal(entries[4].printedWeekday, 'MONDAY');
+  assert.deepEqual(entries[4].review, { weekdayMismatch: true });
   assert.deepEqual(entries.map(e => [e.courseCode, e.date, e.startTime]), [
     ['MATH447', '2027-01-31', '11:30'], ['CHEM217/213', '2027-01-31', '11:30'],
     ['POLI441', '2027-01-31', '15:30'], ['TEST301/DEMO311', '2027-01-31', '15:30'],
@@ -284,6 +288,25 @@ test('PDF upload associates merged exam sessions with every row by position', as
   assert.equal(entries[1].courseName, 'PHYSICAL CHEMISTRY I');
   assert.equal(entries[3].courseName, 'WRAPPED TITLE');
   assert.match(warnings[0], /weekdays/);
+});
+
+test('provisional status is visible on the personal PDF and survives re-import', async () => {
+  const selected = { ...exam, courseName: 'Black Monday' };
+  for (const provisional of [false, true]) {
+    const response = await post('export', { selectedEntries: [selected], provisional });
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const pdf = await readPdf(new Uint8Array(buffer));
+    assert.equal(pdf.text.includes('Provisional timetable'), provisional);
+    const data = await (await upload(buffer, 'personal.pdf')).json();
+    assert.equal(!!data.provisional, provisional);
+    assert.deepEqual(data.entries.map(({ rawText, ...entry }) => entry), [selected]);
+  }
+});
+
+test('plain PDF rows preserve printed weekday information separately from the title', () => {
+  const [row] = parseTimetableText('TEST101 Logic Tuesday, Jan 10, 2027 9:30 AM');
+  assert.equal(row.printedWeekday, 'Tuesday');
+  assert.equal(row.courseName, 'Logic');
 });
 
 test('re-uploading a personal PDF preserves shared course codes and wrapped aliases', async () => {
@@ -317,4 +340,22 @@ test('PDF export rejects malformed names and treats whitespace as anonymous', as
   const response = await post('export', { selectedEntries: [exam], studentName: '   ' });
   const pdf = await readPdf(new Uint8Array(await response.arrayBuffer()));
   assert.match(pdf.text, /My exam timetable/);
+});
+
+test('custom titles appear without a suffix and blank titles use the default', async () => {
+  for (const timetableTitle of ["Mathematics Students' Timetable", 'Revic Owusu', '   ']) {
+    const response = await post('export', { selectedEntries: [exam], timetableTitle });
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const pdf = await readPdf(new Uint8Array(bytes));
+    const expected = timetableTitle.trim() || 'My exam timetable';
+    assert.equal(response.headers.get('content-disposition'), `attachment; filename="${expected}.pdf"`);
+    assert.equal(pdf.info.Title, expected);
+    assert.equal(pdf.text.trim().split('\n')[0], expected);
+    const { entries } = await (await upload(bytes, 'custom.pdf')).json();
+    assert.deepEqual(entries.map(({ rawText, ...row }) => row), [exam]);
+  }
+  const named = await post('export', { selectedEntries: [exam], timetableTitle: '  Kɔfi 2026/27.pdf  ' });
+  assert.match(named.headers.get('content-disposition'), /filename\*=UTF-8''K%C9%94fi%202026-27\.pdf/);
+  const invalid = await post('export', { selectedEntries: [exam], timetableTitle: 'One\nTwo' });
+  assert.equal(invalid.status, 400);
 });

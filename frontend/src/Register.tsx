@@ -1,4 +1,5 @@
 import { Fragment, memo } from "react";
+import { getEntryKey } from "./revision";
 import type { TimetableEntry } from "./types/timetable";
 
 const sample: TimetableEntry[] = [
@@ -14,13 +15,7 @@ const fullDate = new Intl.DateTimeFormat("en-GB", {
   weekday: "short", day: "numeric", month: "short", year: "numeric",
 });
 
-export function getEntryKey(entry: TimetableEntry) {
-  return JSON.stringify([
-    entry.courseCode, entry.courseName, entry.date, entry.startTime, entry.endTime, entry.mode,
-  ]);
-}
-
-function clock(time: string) {
+export function clock(time: string) {
   const [hour, minutes] = time.split(":");
   return `${Number(hour) % 12 || 12}:${minutes} ${Number(hour) >= 12 ? "pm" : "am"}`;
 }
@@ -42,11 +37,13 @@ export function examLabel(entry: TimetableEntry) {
 
 interface RegisterProps {
   entries: TimetableEntry[];
+  keyForEntry?: (entry: TimetableEntry) => string;
+  renderReview?: (entry: TimetableEntry) => React.ReactNode;
   onRemove?: (entry: TimetableEntry, button: HTMLButtonElement) => void;
 }
 
 // Both the read-only example and the personal register use the same chronological layout.
-export const Register = memo(function Register({ entries, onRemove }: RegisterProps) {
+export const Register = memo(function Register({ entries, onRemove, renderReview, keyForEntry = getEntryKey }: RegisterProps) {
   const groups = new Map<string, TimetableEntry[]>();
   for (const entry of entries) {
     const day = groups.get(entry.date);
@@ -78,11 +75,12 @@ export const Register = memo(function Register({ entries, onRemove }: RegisterPr
               </h3>
               <ul>
                 {groups.get(date)?.map((entry) => (
-                  <li className="exam" key={getEntryKey(entry)}>
+                  <li className="exam" key={keyForEntry(entry)}>
                     <span className="time">{examTime(entry)}</span>
                     <span className="course">
                       <strong>{entry.courseCode}</strong>
                       {entry.courseName}
+                      {renderReview?.(entry)}
                     </span>
                     <span className="mode">{entry.mode}</span>
                     {onRemove && (
