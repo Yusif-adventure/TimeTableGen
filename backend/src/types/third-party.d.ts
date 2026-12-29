@@ -1,5 +1,7 @@
+interface PdfTextItem { str: string; transform: number[] }
+
 interface PdfTextPage {
-  getTextContent(): Promise<{ items: { str: string; transform: number[] }[] }>;
+  getTextContent(): Promise<{ items: PdfTextItem[] }>;
 }
 
 declare module 'pdf-parse' {

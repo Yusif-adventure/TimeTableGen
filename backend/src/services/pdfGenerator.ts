@@ -1,3 +1,4 @@
+import path from 'path';
 import PDFDocument from 'pdfkit';
 import { TimetableEntry } from '../types/timetable';
 
@@ -11,8 +12,9 @@ function formatTime12h(time24: string): string {
 
 export function generateTimetablePdf(
   entries: TimetableEntry[],
-  title = 'TimetableGen',
+  studentName = '',
 ): Promise<Buffer> {
+  const title = studentName ? `${studentName}’s exam timetable` : 'My exam timetable';
   const doc = new PDFDocument({
     size: 'A4',
     margin: 40,
@@ -46,8 +48,8 @@ export function generateTimetablePdf(
     const drawHeader = () => {
       const tableTop = doc.y;
       const headerHeight = 30;
-      doc.fillColor('#0f172a').rect(marginX, tableTop, tableWidth, headerHeight).fill();
-      doc.fillColor('#f8fafc').fontSize(9.5).font('Helvetica-Bold');
+      doc.fillColor('#1b1c19').rect(marginX, tableTop, tableWidth, headerHeight).fill();
+      doc.fillColor('#faf9f5').fontSize(9.5).font('Helvetica-Bold');
       doc.text('Code', cols.code.x, tableTop + 10, { width: cols.code.width });
       doc.text('Course Name', cols.name.x, tableTop + 10, { width: cols.name.width });
       doc.text('Date', cols.date.x, tableTop + 10, { width: cols.date.width });
@@ -56,32 +58,33 @@ export function generateTimetablePdf(
       doc.y = tableTop + headerHeight;
     };
 
-    // Centered header matching the original slate palette
-    doc.y = 40;
-    doc.fillColor('#1f2937').fontSize(22).font('Helvetica-Bold').text(title, { align: 'center' });
-    doc.moveDown(0.4);
-    doc
-      .fontSize(10)
-      .font('Helvetica')
-      .fillColor('#475569')
-      .text(
-        `Generated on ${new Date().toLocaleDateString()}`,
-        { align: 'center' },
-      );
-    doc.moveDown(0.2);
-    doc
-      .fontSize(10)
-      .fillColor('#475569')
-      .text(`${entries.length} exam${entries.length === 1 ? '' : 's'}`, { align: 'center' });
-    doc.moveDown(1.1);
-
-    drawHeader();
-
     const sorted = [...entries].sort((a, b) => {
       const dateA = new Date(`${a.date}T${a.startTime}`);
       const dateB = new Date(`${b.date}T${b.startTime}`);
       return dateA.getTime() - dateB.getTime();
     });
+
+    const formatDay = new Intl.DateTimeFormat('en-GB', {
+      day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+    });
+    const first = sorted[0].date;
+    const last = sorted[sorted.length - 1].date;
+    const period = first === last
+      ? formatDay.format(new Date(first))
+      : `${formatDay.format(new Date(first))} – ${formatDay.format(new Date(last))}`;
+
+    doc.fillColor('#ffcd32').rect(marginX, 40, 56, 5).fill();
+    doc.font(path.join(__dirname, '../../fonts/DejaVuSerif.ttf')).fontSize(25).fillColor('#1b1c19');
+    if (doc.heightOfString(title, { width: tableWidth }) > 36) doc.fontSize(20);
+    doc.text(title, marginX, 58, { width: tableWidth });
+    const summaryY = doc.y + 9;
+    doc.font('Helvetica').fontSize(11).fillColor('#505149')
+      .text(period, marginX, summaryY, { width: tableWidth });
+    doc.font('Helvetica-Bold').fillColor('#1b1c19')
+      .text(`${sorted.length} exam${sorted.length === 1 ? '' : 's'}`, marginX, summaryY,
+        { width: tableWidth, align: 'right' });
+    doc.y = summaryY + 32;
+    drawHeader();
 
     const measureRowHeight = (entry: TimetableEntry): number => {
       doc.font('Helvetica').fontSize(9.5);
@@ -132,17 +135,10 @@ export function generateTimetablePdf(
       const totalMinHeight = pageGroup.heights.reduce((sum, h) => sum + h, 0);
       const spare = Math.max(0, pageGroup.available - totalMinHeight);
       // Spread spare vertical space evenly across rows (capped so small lists stay balanced)
-      const extraPerRow = Math.min(38, spare / pageGroup.items.length);
+      const extraPerRow = Math.min(20, spare / pageGroup.items.length);
 
       pageGroup.items.forEach((entry, idx) => {
-        const [year, month, day] = entry.date.split('-').map(Number);
-        const date = new Date(year, month - 1, day);
-        const formattedDate = date.toLocaleDateString('en-US', {
-          month: 'short',
-          day: '2-digit',
-          year: 'numeric',
-        });
-
+        const formattedDate = formatDay.format(new Date(entry.date));
         const formattedTime =
           entry.endTime && entry.endTime !== entry.startTime
             ? `${formatTime12h(entry.startTime)} - ${formatTime12h(entry.endTime)}`
@@ -150,12 +146,12 @@ export function generateTimetablePdf(
 
         const rowHeight = pageGroup.heights[idx] + extraPerRow;
         const rowTop = doc.y;
-        const rowBackground = globalIndex % 2 === 0 ? '#ffffff' : '#f8fafc';
+        const rowBackground = globalIndex % 2 === 0 ? '#ffffff' : '#faf9f5';
         globalIndex += 1;
 
         doc.fillColor(rowBackground).rect(marginX, rowTop, tableWidth, rowHeight).fill();
         doc
-          .strokeColor('#e2e8f0')
+          .strokeColor('#d5d4ce')
           .lineWidth(0.5)
           .moveTo(marginX, rowTop + rowHeight)
           .lineTo(marginX + tableWidth, rowTop + rowHeight)
@@ -163,7 +159,7 @@ export function generateTimetablePdf(
 
         // Subtle left/right border for a crisp table frame
         doc
-          .strokeColor('#e2e8f0')
+          .strokeColor('#d5d4ce')
           .lineWidth(0.5)
           .moveTo(marginX, rowTop)
           .lineTo(marginX, rowTop + rowHeight)
@@ -181,7 +177,7 @@ export function generateTimetablePdf(
         const modeH = doc.heightOfString(entry.mode || 'TBA', { width: cols.mode.width });
 
         doc
-          .fillColor('#111827')
+          .fillColor('#1b1c19')
           .fontSize(9.5)
           .font('Helvetica-Bold')
           .text(entry.courseCode, cols.code.x, rowTop + (rowHeight - codeH) / 2, {
@@ -190,7 +186,7 @@ export function generateTimetablePdf(
         doc
           .font('Helvetica')
           .fontSize(9.5)
-          .fillColor('#1f2937')
+          .fillColor('#1b1c19')
           .text(entry.courseName || '—', cols.name.x, rowTop + (rowHeight - nameH) / 2, {
             width: cols.name.width,
           });
@@ -209,6 +205,7 @@ export function generateTimetablePdf(
     });
 
     // Subtle footer with page numbers
+    const generated = formatDay.format(new Date());
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i += 1) {
       doc.switchToPage(i);
@@ -216,10 +213,10 @@ export function generateTimetablePdf(
       const footerY = pageHeight - doc.page.margins.bottom;
       doc.page.margins.bottom = 0;
       doc
-        .fillColor('#94a3b8')
+        .fillColor('#60615b')
         .font('Helvetica')
         .fontSize(8)
-        .text('Generated with TimetableGen', marginX, footerY, { width: 200, lineBreak: false });
+        .text(`Generated with TimetableGen on ${generated}`, marginX, footerY, { width: 340, lineBreak: false });
       doc.text(
         `Page ${i - range.start + 1} of ${range.count}`,
         pageWidth - marginX - 100,

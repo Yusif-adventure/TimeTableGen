@@ -1,8 +1,7 @@
 import express from 'express';
 import multer from 'multer';
-import pdfParse from 'pdf-parse';
 import { isValidDate } from '../services/parseHelpers';
-import { parseTimetableText, renderTimetablePage } from '../services/timetableParser';
+import { parseTimetablePdf } from '../services/timetableParser';
 import { parseTimetableExcel } from '../services/excelParser';
 import { generateTimetablePdf } from '../services/pdfGenerator';
 import { recordDownload } from '../services/metricsService';
@@ -27,12 +26,11 @@ router.post('/upload', upload.single('timetable'), async (req, res) => {
     return res.status(400).json({ error: 'Only PDF or Excel uploads are supported.' });
   }
 
+  const warnings: string[] = [];
   let entries: TimetableEntry[];
   try {
     if (isPdf) {
-      // PDF.js expects Uint8Array slice semantics, while Buffer.slice returns a view.
-      const data = await pdfParse(new Uint8Array(file.buffer), { pagerender: renderTimetablePage });
-      entries = parseTimetableText(data.text);
+      entries = await parseTimetablePdf(file.buffer, warnings);
     } else {
       entries = parseTimetableExcel(file.buffer);
     }
@@ -40,7 +38,6 @@ router.post('/upload', upload.single('timetable'), async (req, res) => {
     return res.status(422).json({ error: 'Cannot read this timetable. Check that the file opens and is not password-protected.' });
   }
 
-  const warnings: string[] = [];
   if (entries.length === 0) {
     warnings.push('No exams found. Check the column layout or use a PDF with selectable text.');
   }
@@ -74,13 +71,16 @@ router.post('/generate', (req, res) => {
 
 router.post('/export', async (req, res, next) => {
   try {
-    const { selectedEntries } = (req.body ?? {}) as { selectedEntries: TimetableEntry[] };
+    const { selectedEntries, studentName = '' } = req.body ?? {};
+    if (typeof studentName !== 'string' || studentName.length > 60 || /[\u0000-\u001f\u007f]/.test(studentName)) {
+      return res.status(400).json({ error: 'Use a single line of up to 60 characters for the name.' });
+    }
     if (!Array.isArray(selectedEntries) || selectedEntries.length === 0 ||
         !selectedEntries.every(isEntry)) {
       return res.status(400).json({ error: 'Selected timetable entries are required.' });
     }
 
-    const pdfBuffer = await generateTimetablePdf(selectedEntries);
+    const pdfBuffer = await generateTimetablePdf(selectedEntries, studentName.trim().normalize());
 
     if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
       await recordDownload().catch(error => console.warn('Could not record download metric:', error));

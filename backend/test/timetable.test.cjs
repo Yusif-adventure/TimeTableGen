@@ -180,6 +180,7 @@ test('one exam exports on one page with a footer and can be re-uploaded', async 
   const buffer = Buffer.from(await result.arrayBuffer());
   const pdf = await readPdf(new Uint8Array(buffer));
   assert.equal(pdf.numpages, 1);
+  assert.match(pdf.text, /My exam timetable/);
   assert.match(pdf.text, /Page 1 of 1/);
   const { entries } = await (await upload(buffer, 'export.pdf')).json();
   assert.equal(entries.length, 1);
@@ -227,4 +228,93 @@ test('PDF preserves ranges split before the dash and rejects invalid single time
   const entries = parseTimetableText('TEST101 Maths Jan 10, 2027 9:30 AM\n- 11:00 AM\nTEST102 Logic Jan 11, 2027 25:30');
   assert.equal(entries.length, 1);
   assert.equal(entries[0].endTime, '11:00');
+});
+
+test('PDF upload associates merged exam sessions with every row by position', async () => {
+  const doc = new PDFDocument({ margin: 0 });
+  const parts = [];
+  doc.on('data', part => parts.push(part));
+  const end = once(doc, 'end');
+  const cell = (x, y, text) => doc.fontSize(9).text(text, x, y, { lineBreak: false });
+  cell(100, 20, 'PROVISIONAL EXAMINATIONS TIMETABLE');
+  cell(96, 80, 'MATH447');
+  cell(175, 80, 'COMPLEX ANALYSIS');
+  cell(440, 80, 'Onsite/Physical with');
+  cell(440, 90, 'Answer Booklet');
+  cell(96, 120, 'CHEM217/213');
+  cell(175, 120, 'PHYSICAL CHEMISTRY I');
+  cell(440, 120, 'Online');
+  cell(96, 180, 'POLI441');
+  cell(175, 180, 'POLITICAL ECONOMY');
+  cell(440, 180, 'Take Home');
+  cell(96, 200, 'TEST301/');
+  cell(96, 210, 'DEMO311');
+  cell(175, 200, 'WRAPPED');
+  cell(175, 210, 'TITLE');
+  cell(440, 210, 'Online');
+  // Excel stores the merged labels after the course cells, out of order.
+  cell(55, 190, '3:30 PM');
+  cell(50, 150, 'SUNDAY, JANUARY 31, 2027');
+  cell(55, 100, '11:30AM');
+  cell(50, 50, 'SUNDAY, JANUARY 31, 2027');
+
+  doc.addPage();
+  cell(100, 20, 'FIRST SEMESTER EXAM TIMETABLE');
+  cell(96, 100, 'MATH441');
+  cell(175, 100, 'ADVANCED CALCULUS');
+  cell(440, 100, 'Online');
+  cell(96, 190, 'MATH441');
+  cell(175, 190, 'ADVANCED CALCULUS');
+  cell(440, 190, 'Online');
+  cell(55, 110, '7:30 AM');
+  cell(55, 185, '3:30 PM');
+  cell(50, 55, 'MONDAY, FEBRUARY 9, 2027'); // printed weekday disagrees
+  doc.end();
+  await end;
+
+  const response = await upload(Buffer.concat(parts), 'grouped.pdf');
+  assert.equal(response.status, 200);
+  const { entries, warnings } = await response.json();
+  assert.deepEqual(entries.map(e => [e.courseCode, e.date, e.startTime]), [
+    ['MATH447', '2027-01-31', '11:30'], ['CHEM217/213', '2027-01-31', '11:30'],
+    ['POLI441', '2027-01-31', '15:30'], ['TEST301/DEMO311', '2027-01-31', '15:30'],
+    ['MATH441', '2027-02-09', '07:30'], ['MATH441', '2027-02-09', '15:30'],
+  ]);
+  assert.equal(entries[0].mode, 'Onsite/Physical with Answer Booklet');
+  assert.equal(entries[1].courseName, 'PHYSICAL CHEMISTRY I');
+  assert.equal(entries[3].courseName, 'WRAPPED TITLE');
+  assert.match(warnings[0], /weekdays/);
+});
+
+test('re-uploading a personal PDF preserves shared course codes and wrapped aliases', async () => {
+  const selectedEntries = ['TEST301/302', 'TEST301/DEMO302/EXAM303'].map(courseCode => ({
+    ...exam, courseCode, courseName: 'Example course',
+  }));
+  const pdf = await post('export', { selectedEntries });
+  const response = await upload(Buffer.from(await pdf.arrayBuffer()), 'shared.pdf');
+  const { entries } = await response.json();
+  assert.deepEqual(entries.map(({ rawText, ...entry }) => entry), selectedEntries);
+});
+
+test('personalised timetable shows the student, date span and count and imports intact', async () => {
+  const later = { ...exam, courseCode: 'CHEM 102', date: '2027-02-04' };
+  const response = await post('export', { selectedEntries: [later, exam], studentName: '  Kɔfi Ɔfori  ' });
+  assert.equal(response.status, 200);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const pdf = await readPdf(new Uint8Array(bytes));
+  assert.equal(pdf.numpages, 1);
+  assert.match(pdf.text, /Kɔfi Ɔfori’s exam timetable/);
+  assert.match(pdf.text, /12 Jan 2027.*4 Feb 2027.*2 exams/s);
+  assert.ok(pdf.text.indexOf('Generated with TimetableGen') > pdf.text.indexOf('CHEM 102'));
+  const { entries } = await (await upload(bytes, 'personal.pdf')).json();
+  assert.deepEqual(entries.map(({ rawText, ...entry }) => entry), [exam, later]);
+});
+
+test('PDF export rejects malformed names and treats whitespace as anonymous', async () => {
+  for (const studentName of [123, 'a'.repeat(61), 'Two\nLines']) {
+    assert.equal((await post('export', { selectedEntries: [exam], studentName })).status, 400);
+  }
+  const response = await post('export', { selectedEntries: [exam], studentName: '   ' });
+  const pdf = await readPdf(new Uint8Array(await response.arrayBuffer()));
+  assert.match(pdf.text, /My exam timetable/);
 });

@@ -177,6 +177,21 @@ h1, .paper > h2, .finder label, .empty h2, dialog h2 {
 .add span { font-size: 1.15em; vertical-align: -.04em; }
 .add:focus-visible, .cross:focus-visible { outline-offset: -3px; }
 .schedule { grid-area: schedule; min-width: 0; }
+.personalise { margin: -10px 0 8px; font-size: .93rem; }
+.personalise summary { cursor: pointer; padding-block: 11px; font-weight: 600; overflow-wrap: anywhere; }
+.personalise summary:hover { text-decoration: underline; text-underline-offset: 4px; }
+.personalise label { display: block; color: var(--muted); margin-bottom: 6px; }
+.personalise input {
+  width: min(100%, 360px);
+  background: var(--surface, white);
+  color: var(--ink);
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+  font-size: 1rem;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+.personalise input::placeholder { color: var(--muted); }
 .empty { padding-block: 34px; border-top: 2px solid; }
 .empty h2 { font-size: 1.75rem; margin-bottom: 10px; }
 .empty p { color: var(--muted); max-width: 47ch; }

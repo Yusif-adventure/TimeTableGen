@@ -16,9 +16,26 @@ function TransferIcon({ download = false }) {
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
 
+// A shared exam such as MATH353/333 should also match “math 333”.
+// Keep the original label and a single selection for the entire row.
+function matchesCode(code: string, query: string) {
+  const compact = code.toLowerCase().replace(/\s+/g, "");
+  if (compact.includes(query)) return true;
+  if (!compact.includes("/")) return false;
+
+  let prefix = "";
+  for (const part of compact.split("/")) {
+    const subject = part.match(/^[a-z]+/);
+    if (subject) prefix = subject[0];
+    else if (prefix && (prefix + part).includes(query)) return true;
+  }
+  return false;
+}
+
 function App() {
   const [entries, setEntries] = useState<TimetableEntry[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [studentName, setStudentName] = useState("");
   const [uploadedFileName, setUploadedFileName] = useState("");
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
@@ -49,9 +66,7 @@ function App() {
     let hiddenMatchCount = 0;
     if (query) {
       for (const entry of entries) {
-        const code = entry.courseCode.toLowerCase();
-        if (code.includes(query) || code.replace(/\s+/g, "").includes(compact)
-          || entry.courseName.toLowerCase().includes(query)) {
+        if (matchesCode(entry.courseCode, compact) || entry.courseName.toLowerCase().includes(query)) {
           if (selected.has(getEntryKey(entry))) hiddenMatchCount++;
           else filteredEntries.push(entry);
         }
@@ -169,7 +184,7 @@ function App() {
       const response = await fetch(`${apiBaseUrl}/api/timetable/export`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ selectedEntries }),
+        body: JSON.stringify({ selectedEntries, studentName: studentName.trim() }),
       });
 
       if (!response.ok) {
@@ -203,6 +218,7 @@ function App() {
     setEntries([]);
     setSelectedKeys([]);
     setUploadedFileName("");
+    setStudentName("");
     setSearch("");
     setError("");
     setWarnings([]);
@@ -339,6 +355,13 @@ function App() {
             <section className="schedule" aria-label="Selected exams">
               {selectedEntries.length ? (
                 <>
+                  <details className="personalise">
+                    <summary>{studentName.trim() ? `Name on PDF · ${studentName.trim()}` : "Add your name to the PDF"}</summary>
+                    <label htmlFor="student-name">Name on PDF (optional)</label>
+                    <input id="student-name" type="text" autoComplete="off" maxLength={60}
+                      placeholder="Your name" value={studentName}
+                      onChange={(event) => setStudentName(event.target.value)} />
+                  </details>
                   <Register entries={selectedEntries} onRemove={removeEntry} />
                   <p className="reminder">Check these times against the official timetable before downloading.</p>
                 </>
